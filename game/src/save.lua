@@ -9,6 +9,8 @@ local function split(line)
   return out
 end
 
+local function fileFor(hard) return hard and config.hard_save_file or config.save_file end
+
 function Save.write(state, brain)
   local lines = { "V\t1" }
   for _, id in ipairs(state.discovered) do
@@ -24,6 +26,9 @@ function Save.write(state, brain)
   for _, item in ipairs(state.items or {}) do
     lines[#lines + 1] = string.format("C\t%s\t%.1f\t%.1f", brain:name(item.id), item.x, item.y)
   end
+  for _, id in ipairs(state.recent or {}) do
+    lines[#lines + 1] = "W\t" .. brain:name(id)
+  end
   local q = state.quest
   if q then
     lines[#lines + 1] = table.concat({ "Q", brain:name(q.target), q.par, q.crosses, q.done and "1" or "0" }, "\t")
@@ -31,14 +36,17 @@ function Save.write(state, brain)
   lines[#lines + 1] = "N\t" .. (state.questsDone or 0)
   lines[#lines + 1] = "M\t" .. (state.muted and "1" or "0")
   lines[#lines + 1] = "S\t" .. (state.sort or "time")
-  return love.filesystem.write(config.save_file, table.concat(lines, "\n") .. "\n")
+  return love.filesystem.write(fileFor(state.hard), table.concat(lines, "\n") .. "\n")
 end
 
-function Save.read(brain)
-  local state = { discovered = {}, recipes = {}, firstFrom = {}, items = {}, muted = false, sort = "time", questsDone = 0 }
-  if not love.filesystem.getInfo(config.save_file) then return nil end
-  local seen = {}
-  for line in love.filesystem.lines(config.save_file) do
+-- Reads the normal garden, or the hard-mode garden when `hard` is set.
+function Save.read(brain, hard)
+  local state = { discovered = {}, recipes = {}, firstFrom = {}, items = {}, recent = {}, muted = false,
+    sort = "time", questsDone = 0, hard = hard or nil }
+  local file = fileFor(hard)
+  if not love.filesystem.getInfo(file) then return nil end
+  local seen, inWindow = {}, {}
+  for line in love.filesystem.lines(file) do
     local f = split(line)
     local tag = f[1]
     if tag == "D" then
@@ -56,6 +64,12 @@ function Save.read(brain)
     elseif tag == "C" then
       local id, x, y = brain:find(f[2] or ""), tonumber(f[3]), tonumber(f[4])
       if id and x and y then state.items[#state.items + 1] = { id = id, x = x, y = y } end
+    elseif tag == "W" then
+      local id = brain:find(f[2] or "")
+      if id and not inWindow[id] then
+        inWindow[id] = true
+        state.recent[#state.recent + 1] = id
+      end
     elseif tag == "Q" then
       local id, par, crosses = brain:find(f[2] or ""), tonumber(f[3]), tonumber(f[4])
       if id and par and crosses then
@@ -72,8 +86,21 @@ function Save.read(brain)
   return state
 end
 
-function Save.erase()
-  love.filesystem.remove(config.save_file)
+function Save.erase(hard)
+  love.filesystem.remove(fileFor(hard))
+end
+
+-- Which garden (normal or hard) was played last.
+function Save.readHard()
+  return (love.filesystem.read(config.mode_file) or ""):match("^hard") ~= nil
+end
+
+function Save.writeHard(hard)
+  if hard then
+    love.filesystem.write(config.mode_file, "hard\n")
+  else
+    love.filesystem.remove(config.mode_file)
+  end
 end
 
 return Save

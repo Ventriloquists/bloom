@@ -2,18 +2,27 @@
 -- player's garden; the target's own recipe chain is then replayed on its own, proving the target
 -- is reachable from the garden as it was when the quest began.
 local config = require("src.config")
+local Recent = require("src.recent")
 
 local Quest = {}
 
 -- Random crosses from the garden, mostly building on what the walk just found. `found(r, from)`
--- is called for each newly found word; returning true ends the walk early.
+-- is called for each newly found word; returning true ends the walk early. In hard mode the
+-- walk only crosses blooms in its own copy of the recent window, which slides as it grows.
 local function walk(brain, garden, opts, found)
   local known, recipes = garden.known, garden.recipes
+  local window = garden.hard and config.hard.window
   local made, sim, pool, fresh, from = {}, {}, {}, {}, {}
   local function isKnown(w) return known[w] or made[w] end
-  for i, id in ipairs(garden.discovered) do pool[i] = id end
+  for i, id in ipairs(window and garden.recent or garden.discovered) do pool[i] = id end
   local rand = love.math.random
   for _ = 1, opts.walk_crosses do
+    if window then
+      fresh = {}
+      for _, id in ipairs(pool) do
+        if made[id] then fresh[#fresh + 1] = id end
+      end
+    end
     local a = (#fresh > 0 and rand() < opts.fresh_bias) and fresh[rand(#fresh)] or pool[rand(#pool)]
     local b = pool[rand(#pool)]
     local key = brain.key(a, b)
@@ -22,9 +31,10 @@ local function walk(brain, garden, opts, found)
       r = brain:combine(a, b, isKnown)
       sim[key] = r
     end
+    if window then Recent.touch(pool, r, window) end
     if not isKnown(r) then
       made[r] = true
-      pool[#pool + 1], fresh[#fresh + 1] = r, r
+      if not window then pool[#pool + 1], fresh[#fresh + 1] = r, r end
       from[r] = { a, b }
       if found(r, from) then return end
     end
@@ -47,15 +57,23 @@ local function chainTo(target, from)
 end
 
 -- Novelty bonuses depend on what is known, and the walk knew words outside the chain, so the
--- chain must also hold when only its own crosses are made.
+-- chain must also hold when only its own crosses are made. In hard mode every step's
+-- ingredients must also still be in the recent window as the chain slides it along.
 function Quest.verify(brain, garden, chain)
   local made = {}
   local function isKnown(w) return garden.known[w] or made[w] end
+  local window
+  if garden.hard then
+    window = {}
+    for i, id in ipairs(garden.recent) do window[i] = id end
+  end
   for _, step in ipairs(chain) do
     local a, b, r = step[1], step[2], step[3]
     if not isKnown(a) or not isKnown(b) then return false end
+    if window and not (Recent.has(window, a) and Recent.has(window, b)) then return false end
     if (garden.recipes[brain.key(a, b)] or brain:combine(a, b, isKnown)) ~= r then return false end
     made[r] = true
+    if window then Recent.touch(window, r, config.hard.window) end
   end
   return true
 end

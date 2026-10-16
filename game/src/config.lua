@@ -4,6 +4,12 @@ return {
   identity        = "bloomcraft",
   test_identity   = "bloomcraft-selftest",
   save_file       = "garden.sav",
+  hard_save_file  = "garden-hard.sav",
+  mode_file       = "mode.sav",
+
+  -- Hard mode: only the `window` most recently grown blooms can be crossed. Growing a bloom
+  -- (new or already known) moves it to the front; the oldest one wilts out of the window.
+  hard = { window = 12 },
 
   -- The first `start_count` lines of data/words.txt are the starting seeds.
   start_count     = 5,

@@ -8,6 +8,7 @@ local Petals = require("src.petals")
 local Sound = require("src.sound")
 local Save = require("src.save")
 local Quest = require("src.quest")
+local Recent = require("src.recent")
 
 local t = i18n.t
 local lg = love.graphics
@@ -147,16 +148,44 @@ end
 
 -- State -----------------------------------------------------------------------------------
 
-local function freshGarden()
-  local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time", questsDone = 0 }
+local function freshGarden(hard)
+  local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time",
+    questsDone = 0, hard = hard or nil, recent = hard and {} or nil }
   for id = 1, config.start_count do
     garden.discovered[#garden.discovered + 1] = id
     garden.known[id] = true
+    if hard then garden.recent[#garden.recent + 1] = id end
   end
   return garden
 end
 
+-- Hard mode: rank of each bloom in the recent window (1 = oldest), nil once it has wilted.
+local function syncRecent()
+  G.recentRank = {}
+  if not G.garden.hard then return end
+  for i, id in ipairs(G.garden.recent) do G.recentRank[id] = i end
+end
+
+-- Whether a bloom can be crossed right now (always, outside hard mode).
+local function usable(id)
+  return not G.garden.hard or G.recentRank[id] ~= nil
+end
+
+-- The oldest bloom of a full window: the next one to wilt.
+local function wiltsNext(id)
+  return G.garden.hard and G.recentRank[id] == 1 and #G.garden.recent >= config.hard.window
+end
+
+-- Blooms that can be crossed right now.
+local function usableList()
+  return G.garden.hard and G.garden.recent or G.garden.discovered
+end
+
 local function refreshProgress()
+  if G.garden.hard then
+    G.untried = Recent.untried(G.garden.recent, G.garden.recipes, G.brain.key)
+    return
+  end
   local n = #G.garden.discovered
   G.untried = n * (n + 1) / 2
   for key in pairs(G.garden.recipes) do
@@ -271,7 +300,7 @@ end
 -- Sidebar layout --------------------------------------------------------------------------
 
 -- Search matches whose name starts with the query come first, then other substring matches;
--- each group keeps the chosen sort order.
+-- each group keeps the chosen sort order. In hard mode wilted blooms sink below usable ones.
 local function filteredList()
   local query = G.search:lower()
   local lower = G.brain.lower
@@ -296,6 +325,19 @@ local function filteredList()
     end
     for _, id in ipairs(rest) do first[#first + 1] = id end
     list = first
+  end
+  if G.garden.hard then
+    local live, wilted = {}, {}
+    for _, id in ipairs(list) do
+      local bucket = usable(id) and live or wilted
+      bucket[#bucket + 1] = id
+    end
+    -- Newest-first follows the window itself, so revived blooms lead and the next to wilt trails.
+    if G.garden.sort == "time" and query == "" then
+      table.sort(live, function(a, b) return G.recentRank[a] > G.recentRank[b] end)
+    end
+    for _, id in ipairs(wilted) do live[#live + 1] = id end
+    list = live
   end
   return list
 end
@@ -353,10 +395,13 @@ local function buttons()
     { key = "tidy", label = t("btn_tidy"), fill = theme.green },
     { key = "mute", label = Sound.muted and t("btn_unmute") or t("btn_mute"), fill = theme.sky },
     { key = "reset", label = (G.resetUntil > G.time) and t("btn_reset_confirm") or t("btn_reset"), fill = theme.pink },
+    { key = "mode", label = G.garden.hard and t("btn_mode_hard") or t("btn_mode_normal"),
+      fill = G.garden.hard and theme.violet or theme.white },
   }
   local x, y = 28, H - 66
   for _, b in ipairs(defs) do
     b.w = theme.fonts.button:getWidth(b.label) + 32
+    b.text = theme.onColor(b.fill)
     b.h = 42
     b.x, b.y = x, y
     x = x + b.w + 14
@@ -401,6 +446,12 @@ local function addFloater(x, y, text)
   table.insert(G.floaters, { x = x, y = y, text = text, t = 0 })
 end
 
+-- Hard mode refuses wilted blooms with a toast and a puff.
+local function refuseWilted()
+  G.toast = { text = t("toast_wilted", { n = config.hard.window }), t = 0 }
+  Sound.play("poof", 0.7)
+end
+
 -- Quest ------------------------------------------------------------------------------------
 
 local function questActive()
@@ -412,7 +463,7 @@ local function refreshQuestBest()
   local q = G.garden.quest
   G.questBest = nil
   if q then
-    local id, s = Quest.closest(G.brain, G.garden.discovered, q.target)
+    local id, s = Quest.closest(G.brain, usableList(), q.target)
     if id then G.questBest = { id = id, s = s } end
   end
 end
@@ -426,7 +477,8 @@ local function rollQuest()
     markDirty()
   elseif not questActive() then
     G.garden.quest, G.questChain = nil, nil
-    G.questBlocked = G.recipeVersion -- retried once a new recipe has been tried
+    -- Retried once a new recipe has been tried (or, in hard mode, the window has slid).
+    G.questBlocked = G.recipeVersion + G.windowVersion
   end
   refreshQuestBest()
   return rolled ~= nil
@@ -473,6 +525,13 @@ local function finishMerge(m)
     if questActive() then G.garden.quest.crosses = G.garden.quest.crosses + 1 end
   end
   local isNew = discover(result, ia, ib)
+  if G.garden.hard then
+    Recent.touch(G.garden.recent, result, config.hard.window)
+    G.windowVersion = G.windowVersion + 1
+    syncRecent()
+    refreshProgress()
+    G.layoutDirty = true
+  end
   local item = newItem(result, m.mx, m.my, true)
   clampItem(item)
   local style = Flower.styleFor(G.brain, result)
@@ -499,12 +558,16 @@ local function finishMerge(m)
     G.flash[result] = G.time
     addFloater(item.x, item.y - CHIP_H, t("float_known"))
   end
+  -- The window slid, so the closest usable bloom may have wilted.
+  if G.garden.hard and questActive() then refreshQuestBest() end
   markDirty()
 end
 
 local function doReset()
-  Save.erase()
-  G.garden = freshGarden()
+  local hard = G.garden.hard
+  Save.erase(hard)
+  G.garden = freshGarden(hard)
+  syncRecent()
   refreshProgress()
   G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
   G.genCache, G.usesCache, G.flash, G.pendingMilestone = {}, {}, {}, nil
@@ -541,21 +604,26 @@ local function pressButton(key)
       G.resetUntil = G.time + 3
       Sound.play("pick", 0.8)
     end
+  elseif key == "mode" then
+    Game.setHard(not G.garden.hard)
+    Sound.play("bloom", G.garden.hard and 0.8 or 1.1)
   end
 end
 
 -- Public API ------------------------------------------------------------------------------
 
-function Game.init(brain)
+-- Loads the normal or hard-mode garden (`hard` nil = whichever was played last).
+function Game.init(brain, hard)
+  if hard == nil then hard = Save.readHard() end
   G = {
     brain = brain, time = 0, items = {}, merges = {}, banners = {},
     widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
-    genCache = {}, usesCache = {}, recipeVersion = 0,
+    genCache = {}, usesCache = {}, recipeVersion = 0, windowVersion = 0,
     rings = {}, floaters = {}, flash = {}, shake = 0,
     search = "", scroll = 0, scrollTarget = 0, layoutDirty = true, cells = {}, contentH = 0,
     resetUntil = 0, saveTimer = nil, hoverTime = 0, hoverKey = nil, lastClick = { t = -1 },
   }
-  local saved = Save.read(brain)
+  local saved = Save.read(brain, hard)
   if saved then
     G.garden = saved
     local list, known = {}, {}
@@ -570,11 +638,25 @@ function Game.init(brain)
       end
     end
     saved.discovered, saved.known = list, known
+    if hard then
+      local recent = {}
+      for _, id in ipairs(saved.recent) do
+        if known[id] then recent[#recent + 1] = id end
+      end
+      if #recent == 0 then
+        for i = math.max(1, #list - config.hard.window + 1), #list do recent[#recent + 1] = list[i] end
+      end
+      while #recent > config.hard.window do table.remove(recent, 1) end
+      saved.recent = recent
+    else
+      saved.recent = nil
+    end
     Sound.muted = saved.muted
     for _, it in ipairs(saved.items) do newItem(it.id, it.x, it.y, false) end
   else
-    G.garden = freshGarden()
+    G.garden = freshGarden(hard)
   end
+  syncRecent()
   G.garden.questsDone = G.garden.questsDone or 0
   local q = G.garden.quest
   if q and G.garden.known[q.target] then q.done = true end
@@ -584,17 +666,36 @@ function Game.init(brain)
   return G
 end
 
+-- Switches between the normal and hard-mode gardens, each with its own save.
+function Game.setHard(hard)
+  hard = hard and true or false
+  if (G.garden.hard or false) == hard then return end
+  Game.save()
+  Save.writeHard(hard)
+  local keep = { iconCache = G.iconCache, atlas = G.atlas, widthCache = G.widthCache,
+    truncCache = G.truncCache, kinCache = G.kinCache, time = G.time }
+  local muted = Sound.muted
+  Game.init(G.brain, hard)
+  for k, v in pairs(keep) do G[k] = v end
+  Sound.muted, G.garden.muted = muted, muted
+  G.toast = { text = hard and t("toast_hard_on", { n = config.hard.window }) or t("toast_hard_off"), t = 0 }
+end
+
 function Game.state() return G end
 
+function Game.usable(id) return usable(id) end
+
 function Game.progressText()
+  local hard = G.garden.hard
   if G.untried == 0 then
-    return t("progress_exhausted")
+    return hard and t("progress_hard_stuck") or t("progress_exhausted")
   elseif G.untried == 1 then
-    return t("progress_last")
+    return hard and t("progress_hard_last") or t("progress_last")
   elseif #G.garden.discovered == G.brain.count then
     return t("progress_complete", { n = G.untried })
   end
-  return t("progress_remaining", { n = G.untried })
+  return hard and t("progress_hard_remaining", { n = G.untried, window = config.hard.window })
+    or t("progress_remaining", { n = G.untried })
 end
 
 function Game.save()
@@ -619,6 +720,10 @@ function Game.plantTopMatch()
   local c = G.cells[1]
   if not c then
     Sound.play("poof", 0.8)
+    return nil
+  end
+  if not usable(c.id) then
+    refuseWilted()
     return nil
   end
   local x, y = freeSpot(c.id)
@@ -686,7 +791,8 @@ function Game.update(dt)
   G.scrollTarget = clamp(G.scrollTarget, 0, maxScroll())
   G.scroll = lerp(G.scroll, G.scrollTarget, 1 - math.exp(-18 * dt))
 
-  if not G.garden.quest and G.questBlocked ~= G.recipeVersion and #G.garden.discovered < G.brain.count then
+  if not G.garden.quest and G.questBlocked ~= G.recipeVersion + G.windowVersion
+      and #G.garden.discovered < G.brain.count then
     rollQuest()
   end
 
@@ -699,8 +805,9 @@ function Game.update(dt)
     it.rot = lerp(it.rot, clamp(vx * 0.00012, -0.25, 0.25), 1 - math.exp(-12 * dt))
     if math.abs(mx - G.drag.sx) + math.abs(my - G.drag.sy) > 4 then G.drag.moved = true end
     G.dropTarget = (mx < cw) and dropTarget(it) or nil
+    G.dropBlocked = G.dropTarget ~= nil and not (usable(it.id) and usable(G.dropTarget.id))
   else
-    G.dropTarget = nil
+    G.dropTarget, G.dropBlocked = nil, false
   end
 
   for _, it in ipairs(G.items) do
@@ -805,7 +912,9 @@ function Game.mousepressed(mx, my, button)
         G.garden.sort = "name"; G.layoutDirty = true; Sound.play("pick"); markDirty(); return
       end
       local c = cellAt(mx, my)
-      if c then
+      if c and not usable(c.id) then
+        refuseWilted()
+      elseif c then
         local cx = sg.innerX + c.x + c.w / 2
         local cy = sg.gridY + c.y - G.scroll + CHIP_H / 2
         local item = newItem(c.id, cx, cy, false)
@@ -863,7 +972,11 @@ function Game.mousereleased(mx, my, button)
     return
   end
   local target = dropTarget(item)
-  if target then
+  if target and not (usable(item.id) and usable(target.id)) then
+    clampItem(item)
+    addFloater(target.x, target.y - CHIP_H, t("float_wilted"))
+    refuseWilted()
+  elseif target then
     startMerge(item, target)
   else
     clampItem(item)
@@ -935,16 +1048,22 @@ local function drawChip(id, cx, cy, opts)
   local textX = x0 + PAD + ICON_R * 2 + ICON_GAP
   local name = fittedName(id, w - (textX - x0) - PAD - gem)
   lg.print(name, math.floor(textX), math.floor(-theme.fonts.chip:getHeight() / 2 - lift))
-  if opts.isNew then
+  if opts.dim then
+    theme.color(theme.paper, 0.62)
+    lg.rectangle("fill", -w / 2 - lift, -h / 2 - lift, w, h, h / 2, h / 2)
+  end
+  local sticker = opts.wilting and t("sticker_wilting") or (opts.isNew and t("sticker_new"))
+  if sticker then
     lg.push()
     lg.translate(w / 2 - 18 - lift, -h / 2 - lift)
     lg.rotate(0.12)
-    local label = t("sticker_new")
-    local sw = theme.fonts.sticker:getWidth(label) + 12
-    theme.card(-sw / 2, -10, sw, 20, theme.pink, { shadow = 2, radius = 6, border = 2 })
+    local sw = theme.fonts.sticker:getWidth(sticker) + 12
+    local fill = opts.wilting and theme.orange or theme.pink
+    if opts.wilting then lg.translate(math.min(0, 18 - sw / 2), 0) end
+    theme.card(-sw / 2, -10, sw, 20, fill, { shadow = 2, radius = 6, border = 2 })
     theme.color(theme.white)
     lg.setFont(theme.fonts.sticker)
-    lg.print(label, math.floor(-sw / 2 + 6), -9)
+    lg.print(sticker, math.floor(-sw / 2 + 6), -9)
     lg.pop()
   end
   lg.pop()
@@ -985,14 +1104,16 @@ end
 
 local function drawHeader()
   theme.shadowText(t("title"), theme.fonts.hero, 30, 18, theme.pink, 5)
-  local sub = t("subtitle")
+  local hard = G.garden.hard
+  local sub = hard and t("subtitle_hard", { n = config.hard.window }) or t("subtitle")
+  local fill = hard and theme.violet or theme.yellow
   lg.setFont(theme.fonts.body)
   local sw = theme.fonts.body:getWidth(sub) + 20
   lg.push()
   lg.translate(34, 92)
   lg.rotate(-0.025)
-  theme.card(0, 0, sw, 28, theme.yellow, { shadow = 3, radius = 4, border = 2.5 })
-  theme.color(theme.ink)
+  theme.card(0, 0, sw, 28, fill, { shadow = 3, radius = 4, border = 2.5 })
+  theme.color(theme.onColor(fill))
   lg.print(sub, 10, 4)
   lg.pop()
 end
@@ -1004,7 +1125,7 @@ local function drawButtons()
     local down = hover and love.mouse.isDown(1)
     local off = down and 3 or (hover and -2 or 0)
     theme.card(b.x + off, b.y + off, b.w, b.h, b.fill, { shadow = math.max(0, 5 - off), radius = 10 })
-    theme.color(theme.ink)
+    theme.color(b.text)
     lg.setFont(theme.fonts.button)
     lg.print(b.label, math.floor(b.x + off + 16), math.floor(b.y + off + (b.h - theme.fonts.button:getHeight()) / 2))
   end
@@ -1104,20 +1225,23 @@ local function drawItems()
       local s = it.shrink or 1
       local age = G.time - it.born
       if age < POP_TIME then s = s * easeOutBack(clamp(age / POP_TIME, 0, 1)) end
-      local isTarget = G.dropTarget == it
+      local isTarget = G.dropTarget == it and not G.dropBlocked
       if isTarget then s = s * (1.04 + 0.03 * math.sin(G.time * 16)) end
       drawChip(it.id, it.x, it.y, {
         w = it.w, scale = s, rot = it.rot,
         fill = isTarget and theme.yellow or theme.white,
         lift = isTarget and 2 or 0,
+        dim = not usable(it.id), wilting = wiltsNext(it.id),
       })
     end
   end
   if dragItem then
+    local hot = G.dropTarget and not G.dropBlocked
     drawChip(dragItem.id, dragItem.x, dragItem.y, {
       w = dragItem.w, rot = dragItem.rot, lift = 3, scale = 1.06,
-      fill = G.dropTarget and theme.pink or theme.white,
-      textColor = G.dropTarget and theme.white or theme.ink,
+      fill = hot and theme.pink or theme.white,
+      textColor = hot and theme.white or theme.ink,
+      dim = not usable(dragItem.id), wilting = wiltsNext(dragItem.id),
     })
   end
 end
@@ -1204,7 +1328,7 @@ local function drawSidebar()
       drawChip(c.id, sg.innerX + c.x + c.w / 2, y + CHIP_H / 2, {
         w = c.w, lift = (hovered or blink) and 2 or 0,
         fill = blink and theme.yellow or (hovered and theme.cream or theme.white),
-        isNew = G.newSet[c.id],
+        isNew = G.newSet[c.id], dim = not usable(c.id), wilting = wiltsNext(c.id),
       })
     end
   end
@@ -1466,6 +1590,7 @@ local function drawTooltip(W, H)
   end
   local st = Game.stats(id)
   local statLine = t(st.uses == 1 and "tooltip_stats_one" or "tooltip_stats", { gen = st.generation, uses = st.uses })
+  if not usable(id) then statLine = statLine .. t("hint_separator") .. t("tooltip_wilted") end
   local line2 = kinText(id)
   local name = G.brain:name(id)
   local rarity = t("rarity_" .. config.rarity[st.tier].key)

@@ -43,6 +43,24 @@ chosen bloom to grow.
   If no target is reachable (e.g. every cross is known), the card says so and retries after
   your next new cross. Walk length, par range and warmth scale live in `config.quest`.
 
+### Hard mode
+
+Press **HARD** (next to RESET) to switch to a separate hard-mode garden; press it again to go
+back. Each mode has its own save, and the game reopens in the mode you played last.
+
+- Only your **12 most recently grown blooms** can be crossed (`config.hard.window`). Growing a
+  bloom (new *or* already known) makes it the newest; the oldest then **wilts**. The starting
+  seeds get no special treatment.
+- Wilted blooms stay in the vault (dimmed, below the usable ones) and keep their recipes, but
+  can't be planted or crossed. To use one again, re-grow it from a known recipe.
+- In NEWEST order the usable blooms follow the window, and the oldest one is marked **WILTS
+  NEXT**.
+- The footer counts untried pairs **within the window**. The last-pair rescue still applies
+  there. If no untried pair is left in the window, the footer says **STUCK**: replay a recipe
+  that grows a wilted bloom, or RESET.
+- Quests only propose targets whose recipe chain can be grown from the window as it slides,
+  and warmth only considers usable blooms.
+
 ## How combining works
 
 1. `tools/build_embeddings.py` extracts candidates from the **local model's tokenizer**, not
@@ -150,6 +168,9 @@ The game tests cover:
 - rarity strings, milestones, tooltip stats, Enter-to-plant and the icon atlas
 - quests: target reachability by replaying its chain, warmth, par/cross counting, completion,
   save/load, skip/next, reset and the no-quest state
+- hard mode: the sliding window, reviving wilted blooms, vault order, refusing wilted
+  blooms (vault, Enter and drag & drop), window pair counts, rescue/stuck states,
+  window-aware quests, and separate saves with mode switching
 - 50 ms budgets for scoring and kin lookup, 250 ms for choosing a quest
 
 Python tests cover the filtering pipeline, dictionary generation and the PCA rotation (dot

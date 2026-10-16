@@ -313,6 +313,201 @@ local function testQuest(brain, check)
   Save.erase()
 end
 
+local function testHard(brain, check)
+  local Quest = require("src.quest")
+  local window = config.hard.window
+  Save.erase(true)
+  Save.erase()
+  Save.writeHard(false)
+  Game.init(brain, true)
+  local G = Game.state()
+  local seeds = config.start_count
+  check("test_hard_fresh", G.garden.hard and #G.garden.recent == seeds
+    and G.untried == seeds * (seeds + 1) / 2 and Game.usable(1), #G.garden.recent)
+
+  local function windowPairs()
+    local n = 0
+    local list = G.garden.recent
+    for i = 1, #list do
+      for j = i, #list do
+        if not G.garden.recipes[Brain.key(list[i], list[j])] then n = n + 1 end
+      end
+    end
+    return n
+  end
+
+  -- Random play within the window; every result becomes the newest usable bloom.
+  love.math.setRandomSeed(11)
+  local slideOk, stuck, crosses = true, 0, 400
+  for _ = 1, crosses do
+    local list = G.garden.recent
+    local r = Game.combineIds(list[love.math.random(#list)], list[love.math.random(#list)])
+    G.items = {}
+    if G.garden.recent[#G.garden.recent] ~= r or #G.garden.recent > window
+        or G.untried ~= windowPairs() then
+      slideOk = false
+    end
+    if G.untried == 0 then stuck = stuck + 1 end
+  end
+  local wilted
+  for _, id in ipairs(G.garden.discovered) do
+    if not Game.usable(id) then wilted = id break end
+  end
+  check("test_hard_window", slideOk and #G.garden.recent == window and wilted ~= nil, #G.garden.recent)
+  info(t("test_hard_info", { n = crosses, found = #G.garden.discovered, stuck = stuck }))
+
+  -- Re-growing a wilted bloom from a known recipe revives it as the newest.
+  local revA, revB, revR
+  for key, r in pairs(G.garden.recipes) do
+    if not Game.usable(r) then
+      local a, b = key:match("^(%d+):(%d+)$")
+      revA, revB, revR = tonumber(a), tonumber(b), r
+      break
+    end
+  end
+  local oldest = G.garden.recent[1]
+  Game.combineIds(revA, revB)
+  G.items = {}
+  check("test_hard_revive", revR and Game.usable(revR) and G.garden.recent[#G.garden.recent] == revR
+    and not Game.usable(oldest) and G.untried == windowPairs(), revR and brain:name(revR))
+
+  -- Usable blooms come first in the vault; a wilted top match is not planted.
+  G.search, G.layoutDirty = "", true
+  Game.update(1 / 60)
+  local seenWilted, orderOk = false, true
+  for _, c in ipairs(G.cells) do
+    if not Game.usable(c.id) then seenWilted = true elseif seenWilted then orderOk = false end
+  end
+  check("test_hard_vault", orderOk and seenWilted and G.cells[1].id == revR
+    and G.cells[window].id == G.garden.recent[1])
+  wilted = nil
+  for _, id in ipairs(G.garden.discovered) do
+    if not Game.usable(id) then
+      local clash = false
+      for _, u in ipairs(G.garden.recent) do
+        if brain.lower[u]:find(brain.lower[id], 1, true) then clash = true end
+      end
+      if not clash then wilted = id break end
+    end
+  end
+  G.search, G.layoutDirty, G.toast = brain.lower[wilted], true, nil
+  local planted = Game.plantTopMatch()
+  check("test_hard_plant", planted == nil and #G.items == 0 and G.toast
+    and G.toast.text == t("toast_wilted", { n = window }), brain:name(wilted))
+  G.search, G.layoutDirty = "", true
+
+  -- Dropping a usable bloom onto a wilted one is refused.
+  local realGetPosition = love.mouse.getPosition
+  local mouse = { 0, 0 }
+  love.mouse.getPosition = function() return mouse[1], mouse[2] end
+  local recipesBefore = 0
+  for _ in pairs(G.garden.recipes) do recipesBefore = recipesBefore + 1 end
+  local ok, err = pcall(function()
+    local dead = Game.spawn(wilted, 300, 420)
+    local live = Game.spawn(G.garden.recent[#G.garden.recent], 520, 420)
+    dead.born, live.born = -10, -10
+    mouse[1], mouse[2] = live.x, live.y
+    Game.mousepressed(live.x, live.y, 1)
+    assert(G.drag and G.drag.item == live, t("test_drag_grab"))
+    for step = 1, 10 do
+      mouse[1] = 520 + (300 - 520) * step / 10
+      Game.update(1 / 60)
+    end
+    assert(G.dropTarget == dead and G.dropBlocked, t("test_drag_target"))
+    Game.mousereleased(mouse[1], mouse[2], 1)
+    for _ = 1, 30 do Game.update(1 / 60) end
+    assert(#G.items == 2 and #G.merges == 0, t("test_drag_count", { n = #G.items }))
+  end)
+  love.mouse.getPosition = realGetPosition
+  local recipesAfter = 0
+  for _ in pairs(G.garden.recipes) do recipesAfter = recipesAfter + 1 end
+  check("test_hard_refuse", ok and recipesAfter == recipesBefore and G.toast
+    and G.toast.text == t("toast_wilted", { n = window }), err)
+  G.banners, G.floaters, G.newSet, G.flash = {}, {}, {}, {}
+  for i = #Petals.list, 1, -1 do
+    if not Petals.list[i].ambient then table.remove(Petals.list, i) end
+  end
+  for i = 0, 3 do Game.spawn(G.garden.recent[#G.garden.recent - i], 160 + i * 170, 640) end
+  Game.update(1)
+  renderTo("hard.png")
+  G.items = {}
+
+  -- A chain that needs a wilted bloom is not a valid hard-mode quest.
+  local live = G.garden.recent[#G.garden.recent]
+  local probe = brain:combine(wilted, live, function(w) return G.garden.known[w] end)
+  check("test_hard_quest_verify", not Quest.verify(brain, G.garden, { { wilted, live, probe } })
+    and Quest.verify(brain, { known = G.garden.known, recipes = G.garden.recipes, discovered = G.garden.discovered },
+      { { wilted, live, G.garden.recipes[Brain.key(wilted, live)] or probe } }))
+
+  -- Hard-mode quests are reachable by crossing only usable blooms.
+  G.garden.quest, G.questBlocked = nil, nil
+  local t0 = love.timer.getTime()
+  local rolled = Game.rollQuest()
+  local ms = (love.timer.getTime() - t0) * 1000
+  local q = G.garden.quest
+  local replayOk = rolled and q ~= nil
+  for _, step in ipairs(rolled and G.questChain or {}) do
+    if not (Game.usable(step[1]) and Game.usable(step[2])) then replayOk = false end
+    if Game.combineIds(step[1], step[2]) ~= step[3] then replayOk = false end
+    G.items = {}
+  end
+  check("test_hard_quest", replayOk and q.done and ms < 250, q and brain:name(q.target))
+
+  -- The last untried pair in the window still rescues with a new bloom.
+  local fixture = setmetatable({ count = seeds + 2, overrides = {} }, { __index = brain })
+  for a = 1, fixture.count do
+    for b = a, fixture.count do fixture.overrides[Brain.key(a, b)] = 1 end
+  end
+  Save.erase(true)
+  Game.init(fixture, true)
+  G = Game.state()
+  for a = 1, seeds do
+    for b = a, seeds do
+      if not (a == 1 and b == 2) then G.garden.recipes[Brain.key(a, b)] = 1 end
+    end
+  end
+  Game.save()
+  G = Game.init(fixture, true)
+  local lastOk = G.untried == 1 and Game.progressText() == t("progress_hard_last")
+  local rescued = Game.combineIds(1, 2)
+  check("test_hard_rescue", lastOk and rescued > seeds and G.garden.recent[#G.garden.recent] == rescued
+    and G.untried == seeds + 1, G.untried)
+  G.garden.recipes[Brain.key(rescued, rescued)] = 1
+  for i = 1, seeds do G.garden.recipes[Brain.key(i, rescued)] = 1 end
+  Game.combineIds(1, 1)
+  check("test_hard_stuck", G.untried == 0 and Game.progressText() == t("progress_hard_stuck"), G.untried)
+  Save.erase(true)
+
+  -- Each mode keeps its own garden; the mode button switches and is remembered.
+  Game.init(brain, false)
+  G = Game.state()
+  local o = brain.overrideList[1]
+  Game.combineIds(o[1], o[2])
+  local normalCount = #G.garden.discovered
+  local x = 28
+  for _, key in ipairs({ "btn_clear", "btn_tidy",
+    require("src.sound").muted and "btn_unmute" or "btn_mute", "btn_reset" }) do
+    x = x + theme.fonts.button:getWidth(t(key)) + 46
+  end
+  Game.mousepressed(x + 10, love.graphics.getHeight() - 45, 1)
+  G = Game.state()
+  local hardOn = G.garden.hard and #G.garden.discovered == seeds and Save.readHard()
+  Game.combineIds(1, 1)
+  Game.combineIds(2, 3)
+  local hardCount, hardRecent = #G.garden.discovered, table.concat(G.garden.recent, ",")
+  Game.save()
+  G = Game.init(brain)
+  local hardKept = G.garden.hard and #G.garden.discovered == hardCount
+    and table.concat(G.garden.recent, ",") == hardRecent
+  Game.setHard(false)
+  G = Game.state()
+  check("test_hard_modes", hardOn and hardKept and not G.garden.hard and #G.garden.discovered == normalCount
+    and not Save.readHard(), tostring(hardOn) .. "/" .. tostring(hardKept))
+  Save.erase(true)
+  Save.erase()
+  Save.writeHard(false)
+end
+
 function SelfTest.run(brain)
   local passed, failed = 0, 0
   local function check(key, ok, detail)
@@ -521,6 +716,7 @@ function SelfTest.run(brain)
 
   testProgress(brain, check)
   testQuest(brain, check)
+  testHard(brain, check)
 
   -- Milestones, rarity feedback, known-result feedback, stats and keyboard planting.
   Game.init(brain)
