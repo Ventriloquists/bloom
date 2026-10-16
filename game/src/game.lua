@@ -1,0 +1,1334 @@
+-- Bloomcraft: the garden (canvas), the seed vault (sidebar) and everything in between.
+local utf8 = require("utf8")
+local config = require("src.config")
+local i18n = require("src.i18n")
+local theme = require("src.theme")
+local Flower = require("src.flower")
+local Petals = require("src.petals")
+local Sound = require("src.sound")
+local Save = require("src.save")
+
+local t = i18n.t
+local lg = love.graphics
+
+local Game = {}
+
+local CHIP_H, ICON_R, PAD, ICON_GAP = 40, 13, 10, 8
+local GRID_GAP_X, GRID_GAP_Y = 10, 12
+local MERGE_TIME, POP_TIME = 0.16, 0.38
+local BANNER_TIME = 2.6
+local RING_TIME, FLOAT_TIME = 0.65, 1.1
+
+local G -- current game state
+
+-- Helpers ---------------------------------------------------------------------------------
+
+local function clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
+local function lerp(a, b, k) return a + (b - a) * k end
+local function easeOutBack(x)
+  local c1, c3 = 1.70158, 2.70158
+  return 1 + c3 * (x - 1) ^ 3 + c1 * (x - 1) ^ 2
+end
+local function easeOutCubic(x) return 1 - (1 - x) ^ 3 end
+
+local function within(px, py, x, y, w, h)
+  return px >= x and px <= x + w and py >= y and py <= y + h
+end
+
+local GEM_W = 16
+
+local function tierOf(id) return G.brain:rarity(id) end
+local function tierColor(tier) return theme[config.rarity[tier].color] or theme.cream end
+
+local function chipWidth(id)
+  local w = G.widthCache[id]
+  if not w then
+    w = PAD + ICON_R * 2 + ICON_GAP + theme.fonts.chip:getWidth(G.brain:name(id)) + PAD + 4
+    if tierOf(id) > 1 then w = w + GEM_W end
+    G.widthCache[id] = w
+  end
+  return w
+end
+
+-- Names that do not fit their chip are shortened once per (id, width).
+local function fittedName(id, maxText)
+  local key = id * 4096 + math.floor(maxText)
+  local name = G.truncCache[key]
+  if name then return name end
+  name = G.brain:name(id)
+  local font = theme.fonts.chip
+  if font:getWidth(name) > maxText then
+    while #name > 1 and font:getWidth(name .. t("ellipsis")) > maxText do
+      name = name:sub(1, (utf8.offset(name, -1) or #name) - 1)
+    end
+    name = name .. t("ellipsis")
+  end
+  G.truncCache[key] = name
+  return name
+end
+
+-- A small faceted gem marks uncommon and rarer blooms.
+local function drawGem(tier, x, y, spin)
+  local r = 4 + tier
+  lg.push()
+  lg.translate(x, y)
+  lg.rotate(spin)
+  theme.color(tierColor(tier))
+  lg.polygon("fill", 0, -r, r * 0.8, 0, 0, r, -r * 0.8, 0)
+  theme.color(theme.ink)
+  lg.setLineWidth(1.8)
+  lg.polygon("line", 0, -r, r * 0.8, 0, 0, r, -r * 0.8, 0)
+  lg.pop()
+end
+
+local function layoutMetrics()
+  local W, H = lg.getDimensions()
+  local sw = clamp(math.floor(W * 0.3), 330, 460)
+  return W, H, W - sw, sw
+end
+
+local function markDirty() G.saveTimer = 0.4 end
+
+-- Flower icons are rendered once (antialiased, via a small MSAA stamp) and packed into shared
+-- atlas pages, so thousands of discoveries cost a few textures instead of one canvas each.
+local ICON_SIZE = ICON_R * 2 + 6
+local ATLAS_COLS = 32
+
+local function icon(id)
+  local entry = G.iconCache[id]
+  if entry then return entry[1], entry[2] end
+  local atlas = G.atlas
+  local dpi = lg.getDPIScale()
+  if not atlas then
+    atlas = { pages = {}, used = ATLAS_COLS * ATLAS_COLS,
+      stamp = lg.newCanvas(ICON_SIZE, ICON_SIZE, { dpiscale = dpi, msaa = 4 }) }
+    G.atlas = atlas
+  end
+  if atlas.used >= ATLAS_COLS * ATLAS_COLS then
+    local side = ICON_SIZE * ATLAS_COLS
+    local page = lg.newCanvas(side, side, { dpiscale = dpi })
+    lg.push("all")
+    lg.setCanvas(page)
+    lg.clear(0, 0, 0, 0)
+    lg.pop()
+    atlas.pages[#atlas.pages + 1] = page
+    atlas.used = 0
+  end
+  local page = atlas.pages[#atlas.pages]
+  local col, row = atlas.used % ATLAS_COLS, math.floor(atlas.used / ATLAS_COLS)
+  atlas.used = atlas.used + 1
+  -- The scissor must be cleared before switching canvas, or it clips the offscreen render.
+  local sx, sy, sw, sh = lg.getScissor()
+  lg.setScissor()
+  lg.push("all")
+  lg.origin()
+  lg.setCanvas(atlas.stamp)
+  lg.clear(0, 0, 0, 0)
+  Flower.draw(Flower.styleFor(G.brain, id), ICON_SIZE / 2, ICON_SIZE / 2, ICON_R, 0, 1.6)
+  lg.setCanvas(page)
+  lg.setBlendMode("replace", "premultiplied")
+  lg.setColor(1, 1, 1, 1)
+  lg.draw(atlas.stamp, col * ICON_SIZE, row * ICON_SIZE)
+  lg.pop()
+  if sx then lg.setScissor(sx, sy, sw, sh) end
+  local quad = lg.newQuad(col * ICON_SIZE, row * ICON_SIZE, ICON_SIZE, ICON_SIZE, page:getDimensions())
+  G.iconCache[id] = { page, quad }
+  return page, quad
+end
+
+local function drawIcon(id, x, y)
+  local page, quad = icon(id)
+  lg.setBlendMode("alpha", "premultiplied")
+  lg.setColor(1, 1, 1, 1)
+  lg.draw(page, quad, x, y)
+  lg.setBlendMode("alpha", "alphamultiply")
+end
+
+-- State -----------------------------------------------------------------------------------
+
+local function freshGarden()
+  local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time" }
+  for id = 1, config.start_count do
+    garden.discovered[#garden.discovered + 1] = id
+    garden.known[id] = true
+  end
+  return garden
+end
+
+local function refreshProgress()
+  local n = #G.garden.discovered
+  G.untried = n * (n + 1) / 2
+  for key in pairs(G.garden.recipes) do
+    local a, b = key:match("^(%d+):(%d+)$")
+    if a and G.garden.known[tonumber(a)] and G.garden.known[tonumber(b)] then
+      G.untried = G.untried - 1
+    end
+  end
+end
+
+-- Milestones bracketing `n` discoveries: the last one reached and the next one to aim for.
+local function milestoneRange(n)
+  local prev, total = 0, G.brain.count
+  for _, m in ipairs(config.milestones) do
+    if m >= total then break end
+    if m > n then return prev, m end
+    prev = m
+  end
+  return prev, total
+end
+
+local function isMilestone(n)
+  if n == G.brain.count then return true end
+  for _, m in ipairs(config.milestones) do
+    if m == n then return true end
+  end
+  return false
+end
+
+local function discover(id, a, b)
+  if G.garden.known[id] then return false end
+  G.garden.known[id] = true
+  table.insert(G.garden.discovered, id)
+  G.untried = G.untried + #G.garden.discovered
+  for _, other in ipairs(G.garden.discovered) do
+    if G.garden.recipes[G.brain.key(id, other)] then G.untried = G.untried - 1 end
+  end
+  G.garden.firstFrom[id] = { a, b }
+  G.newSet[id] = true
+  G.layoutDirty = true
+  if isMilestone(#G.garden.discovered) then
+    G.pendingMilestone = #G.garden.discovered
+  end
+  return true
+end
+
+local function newItem(id, x, y, popIn)
+  local item = { id = id, x = x, y = y, w = chipWidth(id), h = CHIP_H, born = popIn and G.time or -10, rot = 0 }
+  table.insert(G.items, item)
+  return item
+end
+
+local function removeItem(item)
+  for i, it in ipairs(G.items) do
+    if it == item then
+      table.remove(G.items, i)
+      return
+    end
+  end
+end
+
+local function clampItem(item)
+  local _, H, cw = layoutMetrics()
+  item.x = clamp(item.x, item.w / 2 + 8, cw - item.w / 2 - 12)
+  item.y = clamp(item.y, item.h / 2 + 8, H - item.h / 2 - 12)
+end
+
+local function freeSpot(id)
+  local _, H, cw = layoutMetrics()
+  local w = chipWidth(id)
+  local best, bestD = nil, -1
+  for _ = 1, 24 do
+    local x = lerp(60 + w / 2, cw - 60 - w / 2, love.math.random())
+    local y = lerp(170, H - 120, love.math.random())
+    local d = math.huge
+    for _, it in ipairs(G.items) do
+      d = math.min(d, math.abs(it.x - x) / (it.w + w) * 2 + math.abs(it.y - y) / CHIP_H)
+    end
+    if d > bestD then best, bestD = { x, y }, d end
+  end
+  return best[1], best[2]
+end
+
+-- Sidebar layout --------------------------------------------------------------------------
+
+-- Search matches whose name starts with the query come first, then other substring matches;
+-- each group keeps the chosen sort order.
+local function filteredList()
+  local query = G.search:lower()
+  local lower = G.brain.lower
+  local list = {}
+  for _, id in ipairs(G.garden.discovered) do
+    if query == "" or lower[id]:find(query, 1, true) then
+      list[#list + 1] = id
+    end
+  end
+  if G.garden.sort == "name" then
+    table.sort(list, function(a, b) return lower[a] < lower[b] end)
+  else
+    local rev = {}
+    for i = #list, 1, -1 do rev[#rev + 1] = list[i] end
+    list = rev
+  end
+  if query ~= "" then
+    local first, rest = {}, {}
+    for _, id in ipairs(list) do
+      local bucket = (lower[id]:sub(1, #query) == query) and first or rest
+      bucket[#bucket + 1] = id
+    end
+    for _, id in ipairs(rest) do first[#first + 1] = id end
+    list = first
+  end
+  return list
+end
+
+local function sidebarGeometry()
+  local W, H, px, sw = layoutMetrics()
+  local text = Game.progressText()
+  local c = G.sgCache
+  if c and c.W == W and c.H == H and c.text == text then return c.geo end
+  local inner = px + 22
+  local _, lines = theme.fonts.body:getWrap(text, sw - 72)
+  local progressH = #lines * theme.fonts.body:getHeight() + 20
+  local geo = {
+    x = px, w = sw, innerX = inner, innerW = sw - 44,
+    search = { x = inner, y = 92, w = sw - 44, h = 46 },
+    sortY = 152,
+    gridY = 202, gridH = H - 202 - progressH - 28,
+    progress = { x = inner, y = H - progressH - 14, w = sw - 44, h = progressH },
+    W = W, H = H,
+  }
+  G.sgCache = { W = W, H = H, text = text, geo = geo }
+  return geo
+end
+
+local function relayout()
+  local sg = sidebarGeometry()
+  local list = filteredList()
+  local cells, x, y = {}, 0, 0
+  local maxW = sg.innerW - 10
+  for _, id in ipairs(list) do
+    local w = math.min(chipWidth(id), maxW)
+    if x > 0 and x + w > maxW then
+      x, y = 0, y + CHIP_H + GRID_GAP_Y
+    end
+    cells[#cells + 1] = { id = id, x = x, y = y, w = w }
+    x = x + w + GRID_GAP_X
+  end
+  G.cells = cells
+  G.contentH = (#cells > 0) and (y + CHIP_H + 8) or 0
+  G.layoutDirty = false
+  G.layoutW, G.layoutH = sg.W, sg.H
+end
+
+local function maxScroll()
+  local sg = sidebarGeometry()
+  return math.max(0, G.contentH - sg.gridH)
+end
+
+-- Buttons ---------------------------------------------------------------------------------
+
+local function buttons()
+  local _, H = layoutMetrics()
+  local defs = {
+    { key = "clear", label = t("btn_clear"), fill = theme.cream },
+    { key = "tidy", label = t("btn_tidy"), fill = theme.green },
+    { key = "mute", label = Sound.muted and t("btn_unmute") or t("btn_mute"), fill = theme.sky },
+    { key = "reset", label = (G.resetUntil > G.time) and t("btn_reset_confirm") or t("btn_reset"), fill = theme.pink },
+  }
+  local x, y = 28, H - 66
+  for _, b in ipairs(defs) do
+    b.w = theme.fonts.button:getWidth(b.label) + 32
+    b.h = 42
+    b.x, b.y = x, y
+    x = x + b.w + 14
+  end
+  return defs
+end
+
+-- Actions ---------------------------------------------------------------------------------
+
+local function poof(item)
+  Petals.burst(item.x, item.y, 8, { theme.ink, theme.white }, 140)
+  Sound.play("poof")
+end
+
+local function tidy()
+  local _, _, cw = layoutMetrics()
+  local x, y = 40, 160
+  for _, it in ipairs(G.items) do
+    if x + it.w > cw - 30 then x, y = 40, y + CHIP_H + 20 end
+    it.tx, it.ty = x + it.w / 2, y + CHIP_H / 2
+    x = x + it.w + 18
+  end
+  markDirty()
+end
+
+local function startMerge(a, b)
+  a.merging, b.merging = true, true
+  table.insert(G.merges, {
+    a = a, b = b, t = 0,
+    mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2,
+    ax = a.x, ay = a.y, bx = b.x, by = b.y,
+  })
+end
+
+local function addRing(x, y, color, radius, delay)
+  table.insert(G.rings, { x = x, y = y, color = color, r = radius, t = -(delay or 0) })
+end
+
+local function addFloater(x, y, text)
+  table.insert(G.floaters, { x = x, y = y, text = text, t = 0 })
+end
+
+local function finishMerge(m)
+  removeItem(m.a)
+  removeItem(m.b)
+  local ia, ib = m.a.id, m.b.id
+  local key = G.brain.key(ia, ib)
+  local result = G.garden.recipes[key]
+  if not result then
+    local requireNew = G.untried == 1 and #G.garden.discovered < G.brain.count
+    result = G.brain:combine(ia, ib, function(w) return G.garden.known[w] end, requireNew)
+    G.garden.recipes[key] = result
+    G.untried = G.untried - 1
+    G.recipeVersion = G.recipeVersion + 1
+    G.layoutDirty = true
+  end
+  local isNew = discover(result, ia, ib)
+  local item = newItem(result, m.mx, m.my, true)
+  clampItem(item)
+  local style = Flower.styleFor(G.brain, result)
+  if isNew then
+    local tier = tierOf(result)
+    local def, color = config.rarity[tier], tierColor(tier)
+    Petals.burst(item.x, item.y, def.petals,
+      { style.petal, style.inner, style.center, theme.yellow, theme.pink, color }, 420 + 50 * (tier - 1))
+    Sound.play("bloom", def.pitch)
+    addRing(item.x, item.y, color, 70 + 25 * tier)
+    if tier >= 3 then
+      addRing(item.x, item.y, style.petal, 120 + 40 * tier, 0.12)
+      G.shake = math.max(G.shake, 3 + 3 * (tier - 3))
+    end
+    table.insert(G.banners, { id = result, a = ia, b = ib, t = 0, tier = tier })
+    if G.pendingMilestone then
+      table.insert(G.banners, { milestone = G.pendingMilestone, t = 0 })
+      G.pendingMilestone = nil
+    end
+  else
+    Petals.burst(item.x, item.y, 16, { style.petal, style.inner }, 240)
+    Sound.play("pop")
+    G.flash[result] = G.time
+    addFloater(item.x, item.y - CHIP_H, t("float_known"))
+  end
+  markDirty()
+end
+
+local function doReset()
+  Save.erase()
+  G.garden = freshGarden()
+  refreshProgress()
+  G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
+  G.genCache, G.usesCache, G.flash, G.pendingMilestone = {}, {}, {}, nil
+  G.recipeVersion = G.recipeVersion + 1
+  G.drag, G.dropTarget, G.hoverKey, G.lastClick = nil, nil, nil, { t = -1 }
+  G.layoutDirty = true
+  G.scroll = 0
+  G.toast = { text = t("toast_reset"), t = 0 }
+  markDirty()
+end
+
+local function pressButton(key)
+  if key == "clear" then
+    for _, it in ipairs(G.items) do Petals.burst(it.x, it.y, 4, nil, 120) end
+    G.items, G.merges = {}, {}
+    G.toast = { text = t("toast_cleared"), t = 0 }
+    Sound.play("poof")
+    markDirty()
+  elseif key == "tidy" then
+    tidy()
+    Sound.play("drop")
+  elseif key == "mute" then
+    Sound.muted = not Sound.muted
+    G.garden.muted = Sound.muted
+    Sound.play("pick")
+    markDirty()
+  elseif key == "reset" then
+    if G.resetUntil > G.time then
+      G.resetUntil = 0
+      doReset()
+      Sound.play("bloom", 0.7)
+    else
+      G.resetUntil = G.time + 3
+      Sound.play("pick", 0.8)
+    end
+  end
+end
+
+-- Public API ------------------------------------------------------------------------------
+
+function Game.init(brain)
+  G = {
+    brain = brain, time = 0, items = {}, merges = {}, banners = {},
+    widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
+    genCache = {}, usesCache = {}, recipeVersion = 0,
+    rings = {}, floaters = {}, flash = {}, shake = 0,
+    search = "", scroll = 0, scrollTarget = 0, layoutDirty = true, cells = {}, contentH = 0,
+    resetUntil = 0, saveTimer = nil, hoverTime = 0, hoverKey = nil, lastClick = { t = -1 },
+  }
+  local saved = Save.read(brain)
+  if saved then
+    G.garden = saved
+    local list, known = {}, {}
+    for id = 1, config.start_count do
+      list[#list + 1] = id
+      known[id] = true
+    end
+    for _, id in ipairs(saved.discovered) do
+      if not known[id] then
+        known[id] = true
+        list[#list + 1] = id
+      end
+    end
+    saved.discovered, saved.known = list, known
+    Sound.muted = saved.muted
+    for _, it in ipairs(saved.items) do newItem(it.id, it.x, it.y, false) end
+  else
+    G.garden = freshGarden()
+  end
+  refreshProgress()
+  G.dots = nil
+  return G
+end
+
+function Game.state() return G end
+
+function Game.progressText()
+  if G.untried == 0 then
+    return t("progress_exhausted")
+  elseif G.untried == 1 then
+    return t("progress_last")
+  elseif #G.garden.discovered == G.brain.count then
+    return t("progress_complete", { n = G.untried })
+  end
+  return t("progress_remaining", { n = G.untried })
+end
+
+function Game.save()
+  G.garden.items = G.items
+  Save.write(G.garden, G.brain)
+  G.saveTimer = nil
+end
+
+-- Programmatic combine (used by self-test / screenshot mode).
+function Game.combineIds(a, b)
+  local ia = newItem(a, 200, 300, false)
+  local ib = newItem(b, 260, 300, false)
+  startMerge(ia, ib)
+  local m = table.remove(G.merges)
+  finishMerge(m)
+  return G.items[#G.items].id
+end
+
+-- Keyboard flow: type to search, Enter plants the best match and clears the query.
+function Game.plantTopMatch()
+  if G.layoutDirty then relayout() end
+  local c = G.cells[1]
+  if not c then
+    Sound.play("poof", 0.8)
+    return nil
+  end
+  local x, y = freeSpot(c.id)
+  local item = newItem(c.id, x, y, true)
+  G.newSet[c.id] = nil
+  G.search, G.layoutDirty, G.scrollTarget = "", true, 0
+  Sound.play("drop")
+  markDirty()
+  return item
+end
+
+function Game.spawn(id, x, y)
+  local item = newItem(id, x, y, true)
+  clampItem(item)
+  return item
+end
+
+function Game.resize()
+  G.layoutDirty = true
+  G.dots = nil
+  for _, it in ipairs(G.items) do clampItem(it) end
+end
+
+local function itemAt(mx, my)
+  for i = #G.items, 1, -1 do
+    local it = G.items[i]
+    if not it.merging and it ~= (G.drag and G.drag.item) and within(mx, my, it.x - it.w / 2, it.y - it.h / 2, it.w, it.h) then
+      return it, i
+    end
+  end
+end
+
+local function cellAt(mx, my)
+  local sg = sidebarGeometry()
+  if not within(mx, my, sg.innerX, sg.gridY, sg.innerW, sg.gridH) then return nil end
+  local ly = my - sg.gridY + G.scroll
+  local lx = mx - sg.innerX
+  for _, c in ipairs(G.cells) do
+    if within(lx, ly, c.x, c.y, c.w, CHIP_H) then return c end
+  end
+end
+
+local function dropTarget(item)
+  local best, bestArea = nil, 0
+  for i = #G.items, 1, -1 do
+    local o = G.items[i]
+    if o ~= item and not o.merging then
+      local ox = math.min(item.x + item.w / 2, o.x + o.w / 2) - math.max(item.x - item.w / 2, o.x - o.w / 2)
+      local oy = math.min(item.y + item.h / 2, o.y + o.h / 2) - math.max(item.y - item.h / 2, o.y - o.h / 2)
+      if ox > 6 and oy > 6 and ox * oy > bestArea then best, bestArea = o, ox * oy end
+    end
+  end
+  return best
+end
+
+function Game.update(dt)
+  G.time = G.time + dt
+  local W, H, cw = layoutMetrics()
+  if G.layoutDirty or G.layoutW ~= W or G.layoutH ~= H then relayout() end
+
+  G.scrollTarget = clamp(G.scrollTarget, 0, maxScroll())
+  G.scroll = lerp(G.scroll, G.scrollTarget, 1 - math.exp(-18 * dt))
+
+  local mx, my = love.mouse.getPosition()
+  if G.drag then
+    local it = G.drag.item
+    local nx, ny = mx - G.drag.ox, my - G.drag.oy
+    local vx = (nx - it.x) / math.max(dt, 1e-3)
+    it.x, it.y = nx, ny
+    it.rot = lerp(it.rot, clamp(vx * 0.00012, -0.25, 0.25), 1 - math.exp(-12 * dt))
+    if math.abs(mx - G.drag.sx) + math.abs(my - G.drag.sy) > 4 then G.drag.moved = true end
+    G.dropTarget = (mx < cw) and dropTarget(it) or nil
+  else
+    G.dropTarget = nil
+  end
+
+  for _, it in ipairs(G.items) do
+    if it ~= (G.drag and G.drag.item) then
+      it.rot = lerp(it.rot, 0, 1 - math.exp(-10 * dt))
+    end
+    if it.tx then
+      local k = 1 - math.exp(-12 * dt)
+      it.x, it.y = lerp(it.x, it.tx, k), lerp(it.y, it.ty, k)
+      if math.abs(it.x - it.tx) + math.abs(it.y - it.ty) < 0.5 then it.tx, it.ty = nil, nil end
+    end
+  end
+
+  for i = #G.merges, 1, -1 do
+    local m = G.merges[i]
+    m.t = m.t + dt
+    local k = easeOutCubic(math.min(1, m.t / MERGE_TIME))
+    m.a.x, m.a.y = lerp(m.ax, m.mx, k), lerp(m.ay, m.my, k)
+    m.b.x, m.b.y = lerp(m.bx, m.mx, k), lerp(m.by, m.my, k)
+    m.a.shrink, m.b.shrink = 1 - 0.5 * k, 1 - 0.5 * k
+    if m.t >= MERGE_TIME then
+      table.remove(G.merges, i)
+      finishMerge(m)
+    end
+  end
+
+  local b = G.banners[1]
+  if b then
+    if b.milestone and not b.started then
+      b.started = true
+      Sound.play("fanfare", 1)
+      local _, _, gw = layoutMetrics()
+      for i = 1, 6 do Petals.burst(gw * i / 7, -10, 14, nil, 380) end
+    end
+    -- A backlog of discoveries plays faster so banners never lag far behind the garden.
+    b.t = b.t + dt * math.min(3, 1 + 0.75 * (#G.banners - 1))
+    if b.t > BANNER_TIME then table.remove(G.banners, 1) end
+  end
+  for i = #G.rings, 1, -1 do
+    local r = G.rings[i]
+    r.t = r.t + dt
+    if r.t > RING_TIME then table.remove(G.rings, i) end
+  end
+  for i = #G.floaters, 1, -1 do
+    local f = G.floaters[i]
+    f.t = f.t + dt
+    if f.t > FLOAT_TIME then table.remove(G.floaters, i) end
+  end
+  G.shake = G.shake * math.exp(-9 * dt)
+  if G.shake < 0.05 then G.shake = 0 end
+  if G.toast then
+    G.toast.t = G.toast.t + dt
+    if G.toast.t > 2 then G.toast = nil end
+  end
+
+  -- Tooltip hover tracking
+  local key
+  if not G.drag then
+    local it = itemAt(mx, my)
+    if it then
+      key = it
+    elseif mx >= cw then
+      local c = cellAt(mx, my)
+      if c then
+        key = c.id
+        if G.newSet[c.id] then G.newSet[c.id] = nil end
+      end
+    end
+  end
+  if key ~= G.hoverKey then G.hoverKey, G.hoverTime = key, 0 else G.hoverTime = G.hoverTime + dt end
+
+  Petals.update(dt, W, H)
+
+  if G.saveTimer then
+    G.saveTimer = G.saveTimer - dt
+    if G.saveTimer <= 0 then Game.save() end
+  end
+end
+
+-- Input -----------------------------------------------------------------------------------
+
+function Game.mousepressed(mx, my, button)
+  local _, _, cw = layoutMetrics()
+  if button == 1 then
+    for _, b in ipairs(buttons()) do
+      if within(mx, my, b.x, b.y, b.w, b.h) then
+        pressButton(b.key)
+        return
+      end
+    end
+    if mx >= cw then
+      local sg = sidebarGeometry()
+      local sortW = (sg.innerW - 12) / 2
+      if within(mx, my, sg.innerX, sg.sortY, sortW, 34) then
+        G.garden.sort = "time"; G.layoutDirty = true; Sound.play("pick"); markDirty(); return
+      elseif within(mx, my, sg.innerX + sortW + 12, sg.sortY, sortW, 34) then
+        G.garden.sort = "name"; G.layoutDirty = true; Sound.play("pick"); markDirty(); return
+      end
+      local c = cellAt(mx, my)
+      if c then
+        local cx = sg.innerX + c.x + c.w / 2
+        local cy = sg.gridY + c.y - G.scroll + CHIP_H / 2
+        local item = newItem(c.id, cx, cy, false)
+        G.newSet[c.id] = nil
+        G.drag = { item = item, ox = mx - cx, oy = my - cy, sx = mx, sy = my, fromVault = true }
+        Sound.play("pick")
+      end
+      return
+    end
+    local it, idx = itemAt(mx, my)
+    if it then
+      table.remove(G.items, idx)
+      table.insert(G.items, it)
+      it.tx, it.ty = nil, nil
+      if G.lastClick.item == it and G.time - G.lastClick.t < 0.35 then
+        local clone = newItem(it.id, it.x + 26, it.y + 26, true)
+        clampItem(clone)
+        Sound.play("pop", 1.3)
+        G.lastClick = { t = -1 }
+        markDirty()
+        return
+      end
+      G.lastClick = { item = it, t = G.time }
+      G.drag = { item = it, ox = mx - it.x, oy = my - it.y, sx = mx, sy = my }
+      Sound.play("pick")
+    end
+  elseif button == 2 then
+    local it = itemAt(mx, my)
+    if it then
+      poof(it)
+      removeItem(it)
+      markDirty()
+    end
+  end
+end
+
+function Game.mousereleased(mx, my, button)
+  if button ~= 1 or not G.drag then return end
+  local _, _, cw = layoutMetrics()
+  local d = G.drag
+  G.drag = nil
+  local item = d.item
+  if d.fromVault and not d.moved then
+    -- A simple click on a vault chip plants it somewhere free in the garden.
+    item.x, item.y = freeSpot(item.id)
+    item.born = G.time
+    Sound.play("drop")
+    markDirty()
+    return
+  end
+  if mx >= cw then
+    poof(item)
+    removeItem(item)
+    markDirty()
+    return
+  end
+  local target = dropTarget(item)
+  if target then
+    startMerge(item, target)
+  else
+    clampItem(item)
+    Sound.play("drop")
+  end
+  markDirty()
+end
+
+function Game.wheelmoved(_, dy)
+  local mx = love.mouse.getPosition()
+  local _, _, cw = layoutMetrics()
+  if mx >= cw then
+    G.scrollTarget = clamp(G.scrollTarget - dy * 60, 0, maxScroll())
+  end
+end
+
+function Game.textinput(text)
+  if love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl") then return end
+  G.search = G.search .. text
+  G.layoutDirty, G.scrollTarget = true, 0
+end
+
+function Game.keypressed(key)
+  local cmd = love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl")
+  if key == "backspace" then
+    if cmd then
+      G.search = ""
+    else
+      local off = utf8.offset(G.search, -1)
+      if off then G.search = G.search:sub(1, off - 1) end
+    end
+    G.layoutDirty = true
+  elseif key == "escape" then
+    G.search = ""
+    G.layoutDirty = true
+  elseif (key == "return" or key == "kpenter") and G.search ~= "" then
+    Game.plantTopMatch()
+  elseif key == "v" and cmd then
+    local clip = love.system.getClipboardText() or ""
+    G.search = G.search .. clip:gsub("[\r\n\t]", "")
+    G.layoutDirty = true
+  end
+end
+
+-- Drawing ---------------------------------------------------------------------------------
+
+local function drawChip(id, cx, cy, opts)
+  opts = opts or {}
+  local w = opts.w or chipWidth(id)
+  local h = CHIP_H
+  lg.push()
+  lg.translate(cx, cy)
+  if opts.rot and opts.rot ~= 0 then lg.rotate(opts.rot) end
+  local s = opts.scale or 1
+  if s ~= 1 then lg.scale(s, s) end
+  local lift = opts.lift or 0
+  theme.card(-w / 2 - lift, -h / 2 - lift, w, h, opts.fill or theme.white,
+    { shadow = 4 + lift * 2, radius = h / 2, border = 2.5 })
+  local x0 = -w / 2 - lift
+  drawIcon(id, x0 + PAD - 3, -ICON_SIZE / 2 - lift)
+  local tier = tierOf(id)
+  local gem = tier > 1 and GEM_W or 0
+  if gem > 0 then
+    local spin = tier >= #config.rarity and G.time * 1.5 or 0
+    drawGem(tier, w / 2 - lift - PAD - 4, -lift, spin)
+  end
+  theme.color(opts.textColor or theme.ink)
+  lg.setFont(theme.fonts.chip)
+  local textX = x0 + PAD + ICON_R * 2 + ICON_GAP
+  local name = fittedName(id, w - (textX - x0) - PAD - gem)
+  lg.print(name, math.floor(textX), math.floor(-theme.fonts.chip:getHeight() / 2 - lift))
+  if opts.isNew then
+    lg.push()
+    lg.translate(w / 2 - 18 - lift, -h / 2 - lift)
+    lg.rotate(0.12)
+    local label = t("sticker_new")
+    local sw = theme.fonts.sticker:getWidth(label) + 12
+    theme.card(-sw / 2, -10, sw, 20, theme.pink, { shadow = 2, radius = 6, border = 2 })
+    theme.color(theme.white)
+    lg.setFont(theme.fonts.sticker)
+    lg.print(label, math.floor(-sw / 2 + 6), -9)
+    lg.pop()
+  end
+  lg.pop()
+end
+
+local decoStyles = {
+  { petals = 8, petal = theme.pink, inner = theme.yellow, center = theme.orange, length = 1.1, width = 0.42, layered = true, spin = 0 },
+  { petals = 6, petal = theme.yellow, inner = theme.white, center = theme.violet, length = 1.0, width = 0.5, layered = true, spin = 0.4 },
+  { petals = 12, petal = theme.violet, inner = theme.sky, center = theme.yellow, length = 1.2, width = 0.28, layered = false, spin = 1 },
+  { petals = 5, petal = theme.sky, inner = theme.white, center = theme.pink, length = 1.0, width = 0.55, layered = false, spin = 2 },
+}
+
+local function drawBackground(W, H, cw)
+  theme.color(theme.paper)
+  lg.rectangle("fill", -20, -20, W + 40, H + 40) -- bleed so screen shake never shows an edge
+  if not G.dots then
+    G.dots = {}
+    for x = 14, W, 28 do
+      for y = 14, H, 28 do G.dots[#G.dots + 1] = x; G.dots[#G.dots + 1] = y end
+    end
+  end
+  theme.color(theme.dot)
+  lg.setPointSize(3 * lg.getDPIScale())
+  lg.points(G.dots)
+
+  local tm = G.time
+  -- Stems for the corner bloom
+  theme.color(theme.green)
+  lg.setLineWidth(14)
+  lg.line(cw * 0.95, H + 20, cw * 0.91, H - 200)
+  theme.color(theme.ink)
+  lg.setLineWidth(3)
+  Flower.draw(decoStyles[1], -10, H + 10, 230, tm * 0.05, 4)
+  Flower.draw(decoStyles[2], cw * 0.91, H - 215, 90, -tm * 0.12, 4)
+  Flower.draw(decoStyles[3], cw - 30, 60, 150, tm * 0.04, 4)
+  Flower.draw(decoStyles[4], cw * 0.58, -40, 80, -tm * 0.08, 3.5)
+end
+
+local function drawHeader()
+  theme.shadowText(t("title"), theme.fonts.hero, 30, 18, theme.pink, 5)
+  local sub = t("subtitle")
+  lg.setFont(theme.fonts.body)
+  local sw = theme.fonts.body:getWidth(sub) + 20
+  lg.push()
+  lg.translate(34, 92)
+  lg.rotate(-0.025)
+  theme.card(0, 0, sw, 28, theme.yellow, { shadow = 3, radius = 4, border = 2.5 })
+  theme.color(theme.ink)
+  lg.print(sub, 10, 4)
+  lg.pop()
+end
+
+local function drawButtons()
+  local mx, my = love.mouse.getPosition()
+  for _, b in ipairs(buttons()) do
+    local hover = within(mx, my, b.x, b.y, b.w, b.h)
+    local down = hover and love.mouse.isDown(1)
+    local off = down and 3 or (hover and -2 or 0)
+    theme.card(b.x + off, b.y + off, b.w, b.h, b.fill, { shadow = math.max(0, 5 - off), radius = 10 })
+    theme.color(theme.ink)
+    lg.setFont(theme.fonts.button)
+    lg.print(b.label, math.floor(b.x + off + 16), math.floor(b.y + off + (b.h - theme.fonts.button:getHeight()) / 2))
+  end
+end
+
+local function drawItems()
+  local dragItem = G.drag and G.drag.item
+  for _, it in ipairs(G.items) do
+    if it ~= dragItem then
+      local s = it.shrink or 1
+      local age = G.time - it.born
+      if age < POP_TIME then s = s * easeOutBack(clamp(age / POP_TIME, 0, 1)) end
+      local isTarget = G.dropTarget == it
+      if isTarget then s = s * (1.04 + 0.03 * math.sin(G.time * 16)) end
+      drawChip(it.id, it.x, it.y, {
+        w = it.w, scale = s, rot = it.rot,
+        fill = isTarget and theme.yellow or theme.white,
+        lift = isTarget and 2 or 0,
+      })
+    end
+  end
+  if dragItem then
+    drawChip(dragItem.id, dragItem.x, dragItem.y, {
+      w = dragItem.w, rot = dragItem.rot, lift = 3, scale = 1.06,
+      fill = G.dropTarget and theme.pink or theme.white,
+      textColor = G.dropTarget and theme.white or theme.ink,
+    })
+  end
+end
+
+local function drawSidebar()
+  local sg = sidebarGeometry()
+  theme.color(theme.yellow)
+  lg.rectangle("fill", sg.x, 0, sg.w, sg.H)
+  theme.color(theme.ink)
+  lg.rectangle("fill", sg.x, 0, 5, sg.H)
+
+  theme.shadowText(t("vault_title"), theme.fonts.heading, sg.innerX, 20, theme.white, 3)
+  local counter = t("counter", { found = #G.garden.discovered, total = G.brain.count })
+  lg.setFont(theme.fonts.body)
+  theme.color(theme.ink)
+  lg.print(counter, sg.innerX, 56)
+  -- Progress toward the next milestone (the whole vocabulary would never visibly move).
+  local n = #G.garden.discovered
+  local prev, goal = milestoneRange(n)
+  local goalText = t("milestone_next", { n = goal })
+  lg.setFont(theme.fonts.small)
+  local goalW = theme.fonts.small:getWidth(goalText)
+  local pbx, pby = sg.innerX + theme.fonts.body:getWidth(counter) + 12, 59
+  local pbw = sg.innerX + sg.innerW - pbx - goalW - 8
+  if pbw > 30 then
+    theme.card(pbx, pby, pbw, 14, theme.white, { shadow = 0, radius = 7, border = 2 })
+    local frac = clamp((n - prev) / math.max(1, goal - prev), 0, 1)
+    G.barFrac = lerp(G.barFrac or frac, frac, 0.15)
+    theme.color(theme.pink)
+    lg.rectangle("fill", pbx + 2, pby + 2, math.max(0, (pbw - 4) * G.barFrac), 10, 5, 5)
+    theme.color(theme.ink)
+    lg.print(goalText, pbx + pbw + 8, pby - 1)
+  end
+
+  local s = sg.search
+  theme.card(s.x, s.y, s.w, s.h, theme.white, { shadow = 4, radius = 10 })
+  Flower.draw(decoStyles[4], s.x + 22, s.y + s.h / 2, 11, G.time * 0.6, 1.5)
+  lg.setFont(theme.fonts.chip)
+  local textY = math.floor(s.y + (s.h - theme.fonts.chip:getHeight()) / 2)
+  if G.search == "" then
+    theme.color(theme.ink, 0.4)
+    lg.print(t("search_placeholder"), s.x + 42, textY)
+  else
+    theme.color(theme.ink)
+    lg.print(G.search, s.x + 42, textY)
+    if (G.time * 2) % 2 < 1.2 then
+      local cx = s.x + 42 + theme.fonts.chip:getWidth(G.search) + 2
+      lg.rectangle("fill", cx, textY + 3, 3, theme.fonts.chip:getHeight() - 6)
+    end
+    if #G.cells > 0 then
+      local label = t("search_enter")
+      local kw = theme.fonts.sticker:getWidth(label) + 14
+      local kx = s.x + s.w - kw - 10
+      if kx > s.x + 42 + theme.fonts.chip:getWidth(G.search) + 12 then
+        theme.card(kx, s.y + 11, kw, s.h - 22, theme.yellow, { shadow = 2, radius = 5, border = 2 })
+        theme.color(theme.ink)
+        lg.setFont(theme.fonts.sticker)
+        lg.print(label, kx + 7, math.floor(s.y + (s.h - theme.fonts.sticker:getHeight()) / 2))
+      end
+    end
+  end
+
+  local sortW = (sg.innerW - 12) / 2
+  for i, def in ipairs({ { "time", t("sort_time") }, { "name", t("sort_name") } }) do
+    local x = sg.innerX + (i - 1) * (sortW + 12)
+    local active = G.garden.sort == def[1]
+    theme.card(x, sg.sortY, sortW, 34, active and theme.ink or theme.cream, { shadow = active and 0 or 3, radius = 8, border = 2.5 })
+    theme.color(active and theme.yellow or theme.ink)
+    lg.setFont(theme.fonts.button)
+    lg.printf(def[2], x, sg.sortY + (34 - theme.fonts.button:getHeight()) / 2, sortW, "center")
+  end
+
+  -- Extra headroom above the grid so the first row's NEW stickers are not clipped.
+  lg.setScissor(sg.x + 5, sg.gridY - 14, sg.w - 5, sg.gridH + 20)
+  local mx, my = love.mouse.getPosition()
+  local hoverCell = (not G.drag) and cellAt(mx, my)
+  for _, c in ipairs(G.cells) do
+    local y = sg.gridY + c.y - G.scroll
+    if y + CHIP_H > sg.gridY - 10 and y < sg.gridY + sg.gridH + 10 then
+      local hovered = hoverCell == c
+      -- Re-growing a known bloom makes its vault chip blink yellow.
+      local flash = G.flash[c.id] and (G.time - G.flash[c.id]) or math.huge
+      local blink = flash < 0.9 and (flash * 6) % 2 < 1.2
+      drawChip(c.id, sg.innerX + c.x + c.w / 2, y + CHIP_H / 2, {
+        w = c.w, lift = (hovered or blink) and 2 or 0,
+        fill = blink and theme.yellow or (hovered and theme.cream or theme.white),
+        isNew = G.newSet[c.id],
+      })
+    end
+  end
+  lg.setScissor()
+
+  if #G.cells == 0 and G.search ~= "" then
+    lg.setFont(theme.fonts.body)
+    theme.color(theme.ink)
+    lg.printf(t("no_results", { query = G.search }), sg.innerX, sg.gridY + 10, sg.innerW, "left")
+  end
+
+  local ms = maxScroll()
+  if ms > 0 then
+    local trackH = sg.gridH
+    local barH = math.max(40, trackH * sg.gridH / G.contentH)
+    local barY = sg.gridY + (trackH - barH) * (G.scroll / ms)
+    theme.color(theme.ink)
+    lg.rectangle("fill", sg.x + sg.w - 12, barY, 6, barH, 3, 3)
+  end
+end
+
+local function drawHint(cw, H)
+  if #G.items > 0 or G.drag then return end
+  local text = t("hint_empty")
+  lg.setFont(theme.fonts.heading)
+  local w = math.min(cw - 120, 620)
+  local x = (cw - w) / 2
+  local _, lines = theme.fonts.heading:getWrap(text, w - 40)
+  local h = #lines * theme.fonts.heading:getHeight() + 40
+  local y = H / 2 - h / 2 - 10
+  lg.push()
+  lg.translate(x + w / 2, y + h / 2)
+  lg.rotate(-0.015 + math.sin(G.time * 1.3) * 0.006)
+  theme.card(-w / 2, -h / 2, w, h, theme.cream, { shadow = 6, radius = 18 })
+  theme.color(theme.ink)
+  lg.printf(text, -w / 2 + 20, -h / 2 + 20, w - 40, "center")
+  lg.pop()
+end
+
+-- Control hints as little pills that wrap into the space beside the buttons; pills that do
+-- not fit are skipped.
+local function drawControls(cw, H)
+  local font = theme.fonts.small
+  lg.setFont(font)
+  local bs = buttons()
+  local last = bs[#bs]
+  local x0 = last.x + last.w + 22
+  local right = cw - 20
+  local ph, gap = font:getHeight() + 4, 5
+  local x, y = x0, H - 70
+  local sep = t("hint_separator")
+  local text = t("hint_controls") .. sep
+  for part in text:gmatch("(.-)" .. sep:gsub("%p", "%%%0")) do
+    local pw = font:getWidth(part) + 14
+    if x > x0 and x + pw > right then x, y = x0, y + ph + gap end
+    if y + ph > H - 18 then break end
+    if x + pw <= right then
+      theme.card(x, y, pw, ph, theme.cream, { shadow = 2, radius = ph / 2, border = 1.5 })
+      theme.color(theme.ink, 0.75)
+      lg.print(part, x + 7, y + 3)
+    end
+    x = x + pw + gap
+  end
+end
+
+local function bannerSlide(b)
+  local inT, outT = 0.35, 0.3
+  if b.t < inT then return easeOutBack(b.t / inT) end
+  if b.t > BANNER_TIME - outT then return 1 - easeOutCubic((b.t - (BANNER_TIME - outT)) / outT) end
+  return 1
+end
+
+local function drawMilestone(b, cw)
+  local k = bannerSlide(b)
+  local complete = b.milestone >= G.brain.count
+  local title = complete and t("milestone_complete") or t("milestone_title", { n = b.milestone })
+  local sub = complete and t("milestone_complete_sub") or t("milestone_sub")
+  local w = math.min(cw - 40, math.max(theme.fonts.banner:getWidth(title), theme.fonts.body:getWidth(sub)) + 120)
+  local h = 128
+  local y = lerp(-h - 20, 140, k)
+  lg.push()
+  lg.translate(cw / 2, y + h / 2)
+  lg.rotate(0.025 + math.sin(b.t * 5) * 0.01)
+  theme.card(-w / 2, -h / 2, w, h, theme.yellow, { shadow = 8, radius = 20, border = 4 })
+  for i = 0, 1 do
+    Flower.draw(decoStyles[3 + i], (i == 0 and -1 or 1) * (w / 2 - 6), -h / 2 + 8, 26, b.t * (i == 0 and 2 or -2), 2.5)
+  end
+  local label = t("milestone_label")
+  local lw = theme.fonts.sticker:getWidth(label) + 18
+  lg.push()
+  lg.translate(0, -h / 2 + 2)
+  lg.rotate(0.05)
+  theme.card(-lw / 2, -12, lw, 26, theme.violet, { shadow = 3, radius = 6, border = 2.5 })
+  theme.color(theme.white)
+  lg.setFont(theme.fonts.sticker)
+  lg.print(label, -lw / 2 + 9, -9)
+  lg.pop()
+  theme.shadowText(title, theme.fonts.banner, -w / 2, -h / 2 + 26, theme.pink, 3, w, "center")
+  lg.setFont(theme.fonts.body)
+  theme.color(theme.ink, 0.8)
+  lg.printf(sub, -w / 2, -h / 2 + 82, w, "center")
+  lg.pop()
+end
+
+local function drawBanner(cw)
+  local b = G.banners[1]
+  if not b then return end
+  if b.milestone then return drawMilestone(b, cw) end
+  local k = bannerSlide(b)
+  local tier = b.tier or 1
+  local name = G.brain:name(b.id)
+  local from = t("banner_from", { a = G.brain:name(b.a), b = G.brain:name(b.b) })
+  local nameW = theme.fonts.banner:getWidth(name)
+  local w = math.max(nameW, theme.fonts.body:getWidth(from)) + 170
+  w = math.min(w, cw - 40)
+  local h = 128
+  local x = (cw - w) / 2
+  local y = lerp(-h - 20, 140, k)
+  lg.push()
+  lg.translate(x + w / 2, y + h / 2)
+  lg.rotate(-0.02)
+  theme.card(-w / 2, -h / 2, w, h, theme.white, { shadow = 8, radius = 20, border = 4 })
+  local style = Flower.styleFor(G.brain, b.id)
+  Flower.draw(style, -w / 2 + 70, 0, 48 * (0.9 + 0.1 * math.sin(b.t * 6)), b.t * 1.2, 3)
+  local label = t("banner_new_" .. config.rarity[tier].key)
+  local lw = theme.fonts.sticker:getWidth(label) + 18
+  local fill = tier == 1 and theme.pink or tierColor(tier)
+  lg.push()
+  lg.translate(-w / 2 + 130 + lw / 2, -h / 2 + 2)
+  lg.rotate(-0.06)
+  theme.card(-lw / 2, -12, lw, 26, fill, { shadow = 3, radius = 6, border = 2.5 })
+  theme.color(theme.onColor(fill))
+  lg.setFont(theme.fonts.sticker)
+  lg.print(label, -lw / 2 + 9, -9)
+  lg.pop()
+  theme.shadowText(name, theme.fonts.banner, -w / 2 + 130, -h / 2 + 26, theme.ink, 0)
+  lg.setFont(theme.fonts.body)
+  theme.color(theme.ink, 0.7)
+  lg.print(from, -w / 2 + 132, -h / 2 + 80)
+  lg.pop()
+end
+
+local function drawRings()
+  for _, r in ipairs(G.rings) do
+    if r.t > 0 then
+      local k = easeOutCubic(clamp(r.t / RING_TIME, 0, 1))
+      lg.setLineWidth(7 * (1 - k) + 1)
+      theme.color(theme.ink, (1 - k) * 0.9)
+      lg.circle("line", r.x + 3, r.y + 3, lerp(12, r.r, k))
+      theme.color(r.color, 1 - k)
+      lg.circle("line", r.x, r.y, lerp(12, r.r, k))
+    end
+  end
+end
+
+local function drawFloaters()
+  lg.setFont(theme.fonts.sticker)
+  for _, f in ipairs(G.floaters) do
+    local k = f.t / FLOAT_TIME
+    local w = theme.fonts.sticker:getWidth(f.text) + 14
+    local y = f.y - easeOutCubic(k) * 26
+    local a = 1 - k * k
+    theme.color(theme.ink, a)
+    lg.rectangle("fill", f.x - w / 2, y - 10, w, 20, 10, 10)
+    theme.color(theme.yellow, a)
+    lg.print(f.text, math.floor(f.x - w / 2 + 7), math.floor(y - 8))
+  end
+end
+
+local function drawToast(cw, H)
+  if not G.toast then return end
+  local a = math.min(1, (2 - G.toast.t) * 3)
+  lg.setFont(theme.fonts.button)
+  local w = theme.fonts.button:getWidth(G.toast.text) + 36
+  local x, y = (cw - w) / 2, H - 130
+  lg.push()
+  lg.translate(0, (1 - math.min(1, G.toast.t * 6)) * 20)
+  theme.card(x, y, w, 40, theme.ink, { shadow = 0, radius = 20 })
+  theme.color(theme.yellow, a)
+  lg.print(G.toast.text, x + 18, y + (40 - theme.fonts.button:getHeight()) / 2)
+  lg.pop()
+end
+
+local function drawProgress()
+  local text = Game.progressText()
+  local p = sidebarGeometry().progress
+  lg.setFont(theme.fonts.body)
+  theme.card(p.x, p.y, p.w, p.h, G.untried <= 1 and theme.pink or theme.cream,
+    { shadow = 3, radius = 10, border = 2 })
+  theme.color(theme.ink)
+  lg.printf(text, p.x + 14, p.y + 10, p.w - 28, "left")
+end
+
+local function kinText(id)
+  local cached = G.kinCache[id]
+  if not cached then
+    cached = G.brain:neighbors(id, config.neighbor_count)
+    G.kinCache[id] = cached
+  end
+  local names = {}
+  for _, n in ipairs(cached) do
+    names[#names + 1] = G.garden.known[n.id] and G.brain:name(n.id) or t("unknown_kin")
+  end
+  return t("tooltip_neighbors", { list = table.concat(names, t("list_separator")) })
+end
+
+-- Generation = longest chain of first discoveries back to the starting seeds (seeds are 0).
+local function generation(id)
+  local g = G.genCache[id]
+  if g then return g end
+  local from = G.garden.firstFrom[id]
+  if not from then return 0 end
+  G.genCache[id] = 0 -- provisional, guards against cycles in hand-edited saves
+  g = 1 + math.max(generation(from[1]), generation(from[2]))
+  G.genCache[id] = g
+  return g
+end
+
+-- How many known recipes use `id` as an ingredient (cached until the recipe book changes).
+local function usesOf(id)
+  local c = G.usesCache
+  if c.version ~= G.recipeVersion then
+    c = { version = G.recipeVersion, counts = {} }
+    for key in pairs(G.garden.recipes) do
+      local a, b = key:match("^(%d+):(%d+)$")
+      a, b = tonumber(a), tonumber(b)
+      c.counts[a] = (c.counts[a] or 0) + 1
+      if b ~= a then c.counts[b] = (c.counts[b] or 0) + 1 end
+    end
+    G.usesCache = c
+  end
+  return c.counts[id] or 0
+end
+
+Game.milestoneRange = function(n) return milestoneRange(n) end
+
+function Game.stats(id)
+  return { generation = generation(id), uses = usesOf(id), tier = tierOf(id) }
+end
+
+local function drawTooltip(W, H)
+  if not G.hoverKey or G.hoverTime < 0.45 or G.drag then return end
+  local id = type(G.hoverKey) == "table" and G.hoverKey.id or G.hoverKey
+  local from = G.garden.firstFrom[id]
+  local line1
+  if from then
+    line1 = t("tooltip_from", { a = G.brain:name(from[1]), b = G.brain:name(from[2]) })
+  else
+    line1 = t("tooltip_start")
+  end
+  local st = Game.stats(id)
+  local statLine = t(st.uses == 1 and "tooltip_stats_one" or "tooltip_stats", { gen = st.generation, uses = st.uses })
+  local line2 = kinText(id)
+  local name = G.brain:name(id)
+  local rarity = t("rarity_" .. config.rarity[st.tier].key)
+  local rw = theme.fonts.sticker:getWidth(rarity) + 14
+  local small = theme.fonts.small
+  local w = math.max(theme.fonts.heading:getWidth(name) + 70 + rw, small:getWidth(line1),
+    small:getWidth(statLine), small:getWidth(line2)) + 28
+  w = math.min(w, 440)
+  local _, wrap2 = small:getWrap(line2, w - 28)
+  local lh = small:getHeight() + 4
+  local h = 52 + lh * 2 + #wrap2 * small:getHeight() + 14
+  local mx, my = love.mouse.getPosition()
+  local x = clamp(mx + 18, 8, W - w - 14)
+  local y = clamp(my + 22, 8, H - h - 14)
+  if x < mx and y < my then y = my - h - 14 end
+  theme.card(x, y, w, h, theme.cream, { shadow = 5, radius = 12 })
+  Flower.draw(Flower.styleFor(G.brain, id), x + 30, y + 28, 17, G.time * 0.5, 2)
+  lg.setFont(theme.fonts.heading)
+  theme.color(theme.ink)
+  lg.print(name, x + 54, y + 12)
+  local fill = tierColor(st.tier)
+  local rx = math.min(x + 54 + theme.fonts.heading:getWidth(name) + 10, x + w - rw - 10)
+  theme.card(rx, y + 17, rw, 20, fill, { shadow = 2, radius = 5, border = 2 })
+  theme.color(theme.onColor(fill))
+  lg.setFont(theme.fonts.sticker)
+  lg.print(rarity, rx + 7, y + 19)
+  lg.setFont(small)
+  theme.color(theme.ink)
+  lg.print(line1, x + 14, y + 52)
+  theme.color(theme.ink, 0.8)
+  lg.print(statLine, x + 14, y + 52 + lh)
+  theme.color(theme.ink, 0.65)
+  lg.printf(line2, x + 14, y + 52 + lh * 2, w - 28, "left")
+end
+
+-- Deterministic screen shake for the garden layer (the vault stays steady).
+local function shakeOffset()
+  if G.shake <= 0 then return 0, 0 end
+  local n = love.math.noise
+  return (n(G.time * 37, 1.3) - 0.5) * 2 * G.shake, (n(2.7, G.time * 37) - 0.5) * 2 * G.shake
+end
+
+function Game.draw()
+  local W, H, cw = layoutMetrics()
+  local sx, sy = shakeOffset()
+  lg.setLineJoin("bevel")
+  lg.push()
+  lg.translate(sx, sy)
+  drawBackground(W, H, cw)
+  drawHeader()
+  drawHint(cw, H)
+  lg.pop()
+  drawButtons()
+  drawControls(cw, H)
+  drawSidebar()
+  lg.push()
+  lg.translate(sx, sy)
+  drawRings()
+  drawItems()
+  Petals.draw()
+  drawFloaters()
+  lg.pop()
+  drawBanner(cw)
+  drawToast(cw, H)
+  drawProgress()
+  drawTooltip(W, H)
+end
+
+return Game

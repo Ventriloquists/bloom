@@ -1,0 +1,13 @@
+# Classic opening crosses. Format: First + Second = Result
+# These override the embedding model for a few iconic recipes; everything else is grown by the model.
+Water + Fire = Steam
+Water + Earth = Mud
+Fire + Earth = Lava
+Wind + Water = Wave
+Wind + Fire = Smoke
+Wind + Earth = Dust
+Seed + Water = Plant
+Seed + Fire = Ash
+Seed + Wind = Pollen
+Plant + Sun = Flower
+Seed + Seed = Garden

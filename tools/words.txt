@@ -1,0 +1,1516 @@
+# Vocabulary of craftable elements. One per line. Lines starting with # are ignored.
+# The first block are the starting elements (also listed in game/data/strings.lua).
+Water
+Fire
+Earth
+Wind
+Seed
+
+# Classical & nature
+Steam
+Mud
+Lava
+Dust
+Smoke
+Stone
+Rock
+Sand
+Glass
+Clay
+Brick
+Ash
+Coal
+Diamond
+Crystal
+Gem
+Ruby
+Sapphire
+Emerald
+Amethyst
+Pearl
+Gold
+Silver
+Iron
+Copper
+Bronze
+Steel
+Metal
+Rust
+Salt
+Sugar
+Oil
+Gas
+Plasma
+Energy
+Electricity
+Lightning
+Thunder
+Storm
+Rain
+Snow
+Ice
+Frost
+Hail
+Fog
+Mist
+Cloud
+Sky
+Rainbow
+Sun
+Moon
+Star
+Sunlight
+Moonlight
+Starlight
+Dawn
+Dusk
+Twilight
+Night
+Day
+Shadow
+Light
+Darkness
+Heat
+Cold
+Warmth
+Breeze
+Gust
+Tornado
+Hurricane
+Cyclone
+Blizzard
+Avalanche
+Earthquake
+Tsunami
+Wave
+Tide
+Flood
+Drought
+Desert
+Dune
+Oasis
+Mirage
+Volcano
+Eruption
+Geyser
+Hot Spring
+Mountain
+Hill
+Valley
+Canyon
+Cliff
+Cave
+Crater
+Plateau
+Glacier
+Iceberg
+Island
+Beach
+Coast
+Ocean
+Sea
+Lake
+Pond
+River
+Stream
+Waterfall
+Swamp
+Marsh
+Bog
+Puddle
+Spring
+Well
+Fountain
+Forest
+Jungle
+Rainforest
+Meadow
+Prairie
+Field
+Grassland
+Savanna
+Tundra
+Taiga
+Plain
+Garden
+Orchard
+Vineyard
+Greenhouse
+Park
+Wilderness
+Soil
+Compost
+Fertilizer
+Pebble
+Boulder
+Fossil
+Amber
+Obsidian
+Marble
+Granite
+Quartz
+Magma
+Tectonic Plate
+Continent
+Planet
+Earthquake Fault
+Atmosphere
+Ozone
+Climate
+Weather
+Season
+Spring Season
+Summer
+Autumn
+Winter
+Harvest
+
+# Flowers (lots of them)
+Flower
+Blossom
+Bloom
+Bud
+Petal
+Pollen
+Nectar
+Bouquet
+Wreath
+Garland
+Corsage
+Flower Crown
+Flower Field
+Wildflower
+Rose
+Red Rose
+White Rose
+Black Rose
+Blue Rose
+Thorn
+Tulip
+Daisy
+Sunflower
+Lily
+Water Lily
+Lotus
+Orchid
+Lavender
+Jasmine
+Hibiscus
+Magnolia
+Peony
+Dahlia
+Daffodil
+Narcissus
+Iris
+Violet
+Pansy
+Poppy
+Carnation
+Chrysanthemum
+Marigold
+Lilac
+Gardenia
+Camellia
+Azalea
+Rhododendron
+Hydrangea
+Begonia
+Geranium
+Petunia
+Zinnia
+Aster
+Cosmos Flower
+Snapdragon
+Foxglove
+Bluebell
+Buttercup
+Dandelion
+Clover
+Four Leaf Clover
+Shamrock
+Forget-me-not
+Edelweiss
+Cherry Blossom
+Sakura
+Plum Blossom
+Apple Blossom
+Wisteria
+Bougainvillea
+Honeysuckle
+Morning Glory
+Moonflower
+Night-blooming Cereus
+Bird of Paradise
+Protea
+Anemone
+Ranunculus
+Freesia
+Gladiolus
+Hyacinth
+Crocus
+Snowdrop
+Primrose
+Cornflower
+Bellflower
+Lupine
+Delphinium
+Larkspur
+Hollyhock
+Sweet Pea
+Calla Lily
+Tiger Lily
+Amaryllis
+Poinsettia
+Heather
+Thistle
+Gorse
+Saffron
+Chamomile
+Calendula
+Nasturtium
+Verbena
+Lantana
+Plumeria
+Frangipani
+Jacaranda
+Mimosa
+Acacia
+Gerbera
+Celosia
+Allium
+Columbine
+Coneflower
+Echinacea
+Black-eyed Susan
+Bleeding Heart
+Lily of the Valley
+Baby's Breath
+Statice
+Corpse Flower
+Rafflesia
+Venus Flytrap
+Pitcher Plant
+Cactus Flower
+Desert Rose
+Ice Flower
+Fire Flower
+Crystal Flower
+Glass Flower
+Golden Flower
+Star Flower
+Moon Lily
+Sun Blossom
+Storm Blossom
+Shadow Rose
+Ghost Orchid
+Paper Flower
+Silk Flower
+Plastic Flower
+Pressed Flower
+Dried Flower
+Flower Pot
+Vase
+Flower Bed
+Flower Shop
+Florist
+Ikebana
+Flower Festival
+Hanami
+Language of Flowers
+Perfume
+Fragrance
+Rose Water
+Potpourri
+Honey
+Beeswax
+Pollination
+Photosynthesis
+Chlorophyll
+
+# Plants & fungi
+Plant
+Sprout
+Seedling
+Sapling
+Tree
+Leaf
+Root
+Stem
+Branch
+Bark
+Wood
+Log
+Twig
+Vine
+Ivy
+Moss
+Lichen
+Fern
+Grass
+Hay
+Straw
+Weed
+Reed
+Bamboo
+Algae
+Seaweed
+Kelp
+Coral
+Mushroom
+Fungus
+Mold
+Spore
+Truffle
+Cactus
+Succulent
+Aloe
+Bonsai
+Oak
+Pine
+Maple
+Willow
+Birch
+Palm Tree
+Redwood
+Baobab
+Cherry Tree
+Apple Tree
+Christmas Tree
+Pinecone
+Acorn
+Herb
+Mint
+Basil
+Rosemary
+Sage
+Thyme
+Tea
+Tobacco
+Cotton
+Hemp
+Wheat
+Rice
+Corn
+Barley
+Oat
+Grain
+Hops
+Grape
+Vine Leaf
+
+# Fruits & food
+Fruit
+Apple
+Pear
+Peach
+Cherry
+Strawberry
+Blueberry
+Raspberry
+Berry
+Banana
+Orange
+Lemon
+Lime
+Mango
+Pineapple
+Coconut
+Watermelon
+Melon
+Kiwi
+Fig
+Pomegranate
+Plum
+Apricot
+Avocado
+Olive
+Tomato
+Potato
+Carrot
+Onion
+Garlic
+Pepper
+Chili
+Pumpkin
+Vegetable
+Salad
+Bread
+Dough
+Flour
+Cake
+Cookie
+Pie
+Pizza
+Pasta
+Noodle
+Soup
+Stew
+Sandwich
+Burger
+Hot Dog
+Taco
+Sushi
+Rice Ball
+Dumpling
+Pancake
+Waffle
+Toast
+Butter
+Cheese
+Milk
+Cream
+Ice Cream
+Yogurt
+Egg
+Omelette
+Chocolate
+Candy
+Lollipop
+Caramel
+Jam
+Syrup
+Maple Syrup
+Popcorn
+French Fries
+Chips
+Steak
+Bacon
+Sausage
+Meat
+Fish Fillet
+Barbecue
+Feast
+Picnic
+Breakfast
+Dinner
+Coffee
+Juice
+Lemonade
+Smoothie
+Wine
+Beer
+Sake
+Champagne
+Cocktail
+Herbal Tea
+Flower Tea
+Rose Tea
+Jasmine Tea
+Chamomile Tea
+Matcha
+Mochi
+Candied Flower
+Vinegar
+Spice
+Cinnamon
+Vanilla
+
+# Animals
+Animal
+Life
+Cell
+Bacteria
+Virus
+Amoeba
+Worm
+Earthworm
+Snail
+Slug
+Insect
+Bug
+Bee
+Bumblebee
+Honeybee
+Queen Bee
+Beehive
+Wasp
+Hornet
+Ant
+Anthill
+Termite
+Butterfly
+Monarch Butterfly
+Moth
+Caterpillar
+Cocoon
+Chrysalis
+Ladybug
+Beetle
+Firefly
+Dragonfly
+Grasshopper
+Cricket
+Mosquito
+Fly
+Spider
+Spider Web
+Scorpion
+Centipede
+Hummingbird
+Bird
+Egg Nest
+Nest
+Feather
+Wing
+Sparrow
+Robin
+Crow
+Raven
+Owl
+Eagle
+Hawk
+Falcon
+Vulture
+Parrot
+Peacock
+Flamingo
+Swan
+Duck
+Goose
+Chicken
+Rooster
+Turkey
+Penguin
+Pelican
+Seagull
+Dove
+Pigeon
+Stork
+Crane
+Heron
+Kingfisher
+Woodpecker
+Fish
+Goldfish
+Koi
+Salmon
+Tuna
+Shark
+Whale
+Dolphin
+Octopus
+Squid
+Jellyfish
+Starfish
+Seahorse
+Crab
+Lobster
+Shrimp
+Clam
+Oyster
+Seal
+Walrus
+Otter
+Beaver
+Frog
+Toad
+Tadpole
+Newt
+Salamander
+Lizard
+Gecko
+Chameleon
+Iguana
+Snake
+Cobra
+Python
+Turtle
+Tortoise
+Crocodile
+Alligator
+Dinosaur
+Tyrannosaurus
+Pterodactyl
+Mammoth
+Sabertooth
+Dog
+Puppy
+Wolf
+Fox
+Cat
+Kitten
+Lion
+Tiger
+Leopard
+Cheetah
+Panther
+Jaguar
+Bear
+Polar Bear
+Panda
+Koala
+Kangaroo
+Rabbit
+Bunny
+Hare
+Squirrel
+Mouse
+Rat
+Hamster
+Hedgehog
+Bat
+Deer
+Reindeer
+Moose
+Elk
+Horse
+Pony
+Zebra
+Donkey
+Camel
+Llama
+Alpaca
+Cow
+Bull
+Ox
+Sheep
+Lamb
+Goat
+Pig
+Boar
+Elephant
+Rhino
+Hippo
+Giraffe
+Monkey
+Gorilla
+Chimpanzee
+Orangutan
+Sloth
+Raccoon
+Skunk
+Badger
+Mole
+Platypus
+Armadillo
+Wool
+Fur
+Leather
+Bone
+Skull
+Skeleton
+Blood
+Heart
+Brain
+Eye
+Hand
+Tooth
+Shell
+Horn
+Claw
+Scale
+
+# People & roles
+Human
+Person
+Man
+Woman
+Baby
+Child
+Family
+Friend
+Lover
+Couple
+Bride
+Groom
+Wedding
+Gardener
+Farmer
+Beekeeper
+Botanist
+Herbalist
+Perfumer
+Painter
+Artist
+Poet
+Musician
+Singer
+Dancer
+Actor
+Writer
+Scientist
+Doctor
+Nurse
+Teacher
+Student
+Chef
+Baker
+Brewer
+Blacksmith
+Carpenter
+Builder
+Architect
+Engineer
+Inventor
+Astronaut
+Pilot
+Sailor
+Pirate
+Captain
+Fisherman
+Hunter
+Shepherd
+Cowboy
+Knight
+Soldier
+Warrior
+Samurai
+Ninja
+Viking
+King
+Queen
+Prince
+Princess
+Emperor
+Pharaoh
+Monk
+Priest
+Nun
+Shaman
+Druid
+Wizard
+Witch
+Sorcerer
+Alchemist
+Necromancer
+Hero
+Villain
+Thief
+Detective
+Police
+Judge
+Explorer
+Traveler
+Hermit
+Nomad
+Clown
+Mime
+Jester
+Robot Gardener
+Flower Girl
+Geisha
+Ballerina
+Mermaid
+Elf
+Dwarf
+Fairy
+Flower Fairy
+Pixie
+Nymph
+Dryad
+Goblin
+Troll
+Ogre
+Giant
+Gnome
+Garden Gnome
+Leprechaun
+Angel
+Demon
+Devil
+Ghost
+Spirit
+Zombie
+Vampire
+Werewolf
+Mummy
+Golem
+Cyborg
+Alien
+Superhero
+
+# Mythical
+Dragon
+Phoenix
+Unicorn
+Pegasus
+Griffin
+Hydra
+Kraken
+Sphinx
+Minotaur
+Centaur
+Cyclops
+Medusa
+Yeti
+Bigfoot
+Loch Ness Monster
+Chimera
+Basilisk
+Kitsune
+Kirin
+Thunderbird
+Sea Serpent
+Leviathan
+Titan
+God
+Goddess
+Zeus
+Poseidon
+Hades
+Thor
+Odin
+Gaia
+Flora
+Persephone
+Demeter
+Aphrodite
+Cupid
+Mother Nature
+Father Time
+Santa Claus
+Easter Bunny
+Tooth Fairy
+Magic
+Spell
+Curse
+Blessing
+Potion
+Elixir
+Philosopher's Stone
+Wand
+Crystal Ball
+Magic Carpet
+Genie
+Lamp
+Treasure
+Holy Grail
+Excalibur
+Enchanted Forest
+Fairy Ring
+Fairy Tale
+Legend
+Myth
+Prophecy
+Rune
+Totem
+Amulet
+Talisman
+Wish
+Dream
+Nightmare
+Heaven
+Hell
+Paradise
+Eden
+Garden of Eden
+Underworld
+Afterlife
+Atlantis
+El Dorado
+Utopia
+Valhalla
+Olympus
+Avalon
+Wonderland
+Neverland
+Secret Garden
+Hanging Gardens
+
+# Objects, tools, materials
+Tool
+Hammer
+Axe
+Saw
+Knife
+Sword
+Shield
+Spear
+Bow
+Arrow
+Gun
+Cannon
+Bomb
+Dynamite
+Explosion
+Firework
+Fireworks
+Rocket
+Wheel
+Cart
+Rope
+Chain
+Net
+Nail
+Screw
+Shovel
+Rake
+Hoe
+Scythe
+Sickle
+Plow
+Watering Can
+Hose
+Sprinkler
+Pruning Shears
+Scarecrow
+Fence
+Trellis
+Arch
+Gate
+Door
+Window
+Wall
+Roof
+Bridge
+Ladder
+Mirror
+Candle
+Torch
+Lantern
+Light Bulb
+Paper
+Book
+Pen
+Pencil
+Ink
+Paint
+Brush
+Canvas
+Painting
+Sculpture
+Statue
+Pottery
+Ceramic
+Porcelain
+Thread
+Needle
+Fabric
+Cloth
+Silk
+Lace
+Ribbon
+Bow Tie
+Dress
+Gown
+Kimono
+Hat
+Crown
+Tiara
+Ring
+Necklace
+Bracelet
+Earring
+Jewel
+Jewelry
+Brooch
+Mask
+Umbrella
+Parasol
+Fan
+Kite
+Balloon
+Bubble
+Soap
+Shampoo
+Lotion
+Lipstick
+Makeup
+Toy
+Doll
+Teddy Bear
+Ball
+Puzzle
+Dice
+Card
+Chess
+Clock
+Hourglass
+Sundial
+Compass
+Map
+Telescope
+Microscope
+Magnifying Glass
+Camera
+Photograph
+Key
+Lock
+Box
+Chest
+Basket
+Bag
+Bottle
+Jar
+Cup
+Teapot
+Bowl
+Plate
+Spoon
+Fork
+Pot
+Pan
+Oven
+Stove
+Furnace
+Kiln
+Forge
+Anvil
+Bell
+Drum
+Guitar
+Piano
+Violin
+Flute
+Harp
+Trumpet
+Music Box
+Gift
+Present
+Letter
+Envelope
+Stamp
+Coin
+Money
+Bank
+Furniture
+Chair
+Table
+Bed
+Pillow
+Blanket
+Quilt
+Carpet
+Curtain
+Swing
+Hammock
+Tent
+Campfire
+Bonfire
+Fireplace
+Chimney
+Seed Packet
+Seed Bank
+Plastic
+Rubber
+Concrete
+Asphalt
+Cement
+Mortar
+Plaster
+Wax
+Glue
+Tar
+Paper Crane
+Origami
+Confetti
+Glitter
+
+# Places & buildings
+House
+Home
+Cottage
+Cabin
+Hut
+Igloo
+Castle
+Palace
+Tower
+Lighthouse
+Windmill
+Watermill
+Barn
+Farm
+Ranch
+Stable
+Village
+Town
+City
+Metropolis
+Skyscraper
+Street
+Road
+Highway
+Railroad
+Station
+Airport
+Harbor
+Port
+Market
+Bazaar
+Shop
+Bakery
+Restaurant
+Cafe
+Tea House
+Bar
+Hotel
+Hospital
+School
+University
+Library
+Museum
+Gallery
+Theater
+Cinema
+Stadium
+Arena
+Circus
+Zoo
+Aquarium
+Botanical Garden
+Arboretum
+Rose Garden
+Zen Garden
+Japanese Garden
+Rooftop Garden
+Butterfly Garden
+Moon Garden
+Maze
+Hedge Maze
+Labyrinth
+Temple
+Shrine
+Church
+Cathedral
+Monastery
+Pyramid
+Colosseum
+Ruins
+Tomb
+Graveyard
+Prison
+Dungeon
+Fortress
+Kingdom
+Empire
+Country
+Nation
+World
+Factory
+Laboratory
+Mine
+Quarry
+Dam
+Power Plant
+Pond Garden
+Courtyard
+Balcony
+Patio
+Terrace
+Porch
+Attic
+Basement
+Kitchen
+Garden Shed
+Gazebo
+Pavilion
+Fountain Square
+Plaza
+
+# Vehicles
+Boat
+Ship
+Sailboat
+Raft
+Canoe
+Submarine
+Car
+Truck
+Bus
+Train
+Bicycle
+Motorcycle
+Airplane
+Helicopter
+Hot Air Balloon
+Airship
+Zeppelin
+Spaceship
+Space Station
+Satellite
+UFO
+Carriage
+Chariot
+Sled
+Skateboard
+Tractor
+
+# Space
+Space
+Universe
+Galaxy
+Milky Way
+Nebula
+Black Hole
+Supernova
+Comet
+Meteor
+Meteorite
+Asteroid
+Constellation
+Solar System
+Mars
+Venus
+Jupiter
+Saturn
+Mercury
+Neptune
+Uranus
+Pluto
+Eclipse
+Aurora
+Shooting Star
+Big Bang
+Gravity
+Orbit
+Cosmos
+Stardust
+Moon Dust
+Alien Plant
+Space Garden
+
+# Science & technology
+Science
+Chemistry
+Physics
+Biology
+Botany
+Atom
+Molecule
+Electron
+Proton
+Neutron
+Nuclear
+Radiation
+Laser
+Magnet
+Battery
+Circuit
+Computer
+Robot
+Android
+Artificial Intelligence
+Internet
+Phone
+Smartphone
+Television
+Radio
+Video Game
+Code
+Data
+Algorithm
+Network
+Website
+Email
+Engine
+Steam Engine
+Machine
+Gear
+Clockwork
+Motor
+Solar Panel
+Wind Turbine
+Microchip
+Hologram
+Time Machine
+Teleporter
+Clone
+DNA
+Gene
+Evolution
+Fossil Fuel
+Petroleum
+Medicine
+Pill
+Vaccine
+Bandage
+Antidote
+Poison
+Venom
+Acid
+Fire Extinguisher
+Thermometer
+Barometer
+
+# Abstract & feelings
+Love
+Romance
+Kiss
+Hug
+Friendship
+Joy
+Happiness
+Sadness
+Tears
+Anger
+Fear
+Hope
+Peace
+War
+Chaos
+Order
+Harmony
+Balance
+Beauty
+Grace
+Elegance
+Innocence
+Purity
+Passion
+Desire
+Jealousy
+Envy
+Pride
+Courage
+Wisdom
+Knowledge
+Truth
+Lie
+Secret
+Mystery
+Memory
+Nostalgia
+Remembrance
+Mourning
+Funeral
+Death
+Birth
+Rebirth
+Growth
+Decay
+Time
+Eternity
+Infinity
+Nothing
+Void
+Silence
+Sound
+Noise
+Music
+Song
+Lullaby
+Poem
+Haiku
+Story
+Art
+Color
+Red
+Orange Color
+Yellow
+Green
+Blue
+Purple
+Pink
+White
+Black
+Rainbow Bridge
+Idea
+Imagination
+Creativity
+Inspiration
+Luck
+Fortune
+Fate
+Destiny
+Soul
+Mind
+Heartbreak
+Kindness
+Gratitude
+Celebration
+Party
+Festival
+Holiday
+Birthday
+Valentine
+Christmas
+Halloween
+New Year
+Spring Festival
+Carnival
+Parade
+Dance
+Ballet
+Waltz
+Game
+Sport
+Race
+Victory
+Trophy
+Medal
+Money Tree
+Wealth
+Poverty
+Power
+Freedom
+Justice
+Law
+Religion
+Philosophy
+Language
+Word
+Name
+History
+Future
+Past
+Present Moment
+Apocalypse
+Zen
+Meditation
+Yoga
+Sleep
+Laughter
+Smile
+Sigh
+Whisper
+Echo
+Fragrant Breeze
+Scent
+Stench
+Color Palette
+
+# Weather/mood combos & curiosities
+Petrichor
+Morning Dew
+Dew
+Dewdrop
+Raindrop
+Snowflake
+Icicle
+Frostbite
+Heatwave
+Sandstorm
+Firestorm
+Wildfire
+Forest Fire
+Smoke Signal
+Ember
+Spark
+Flame
+Inferno
+Hellfire
+Bubble Bath
+Hot Tub
+Sauna
+Spa
+Ice Cube
+Snowman
+Snowball
+Sandcastle
+Mud Pie
+Rain Cloud
+Thundercloud
+Rainbow Flower
+Sky Garden
+Floating Island
+Cloud Castle
+Crystal Cave
+Underwater Garden
+Coral Reef
+Mangrove
+Lily Pad
+Kelp Forest
+Mushroom Ring
+Glowing Mushroom
+Bioluminescence
+Will-o'-the-wisp
+Northern Lights
+Midnight Sun
+Harvest Moon
+Blood Moon
+Blue Moon
+New Moon
+Full Moon
+Solstice
+Equinox
