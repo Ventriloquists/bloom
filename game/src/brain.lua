@@ -220,7 +220,9 @@ function Brain:search(q, inv, n, opts)
 
   consider(seed)
   for w = 1, count do
-    if bound[w] >= floor and w ~= seed then consider(w) end
+    -- Excluded words have bound -inf, which would still pass `>= floor` while floor is -inf.
+    local ub = bound[w]
+    if ub > -math.huge and ub >= floor and w ~= seed then consider(w) end
   end
   return top
 end
