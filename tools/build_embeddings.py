@@ -25,6 +25,7 @@ from wordfreq import zipf_frequency
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_DIR = os.path.join(ROOT, "Qwen3-Embedding-0.6B")
 OUT_DIR = os.path.join(ROOT, "game", "data")
+DICTIONARY = os.path.join(ROOT, "tools", "english_words.txt")  # from tools/build_dictionary.py
 
 DIM = int(os.environ.get("DIM", "256"))  # Matryoshka truncation keeps quality, shrinks data
 HUB_K = 10
@@ -32,7 +33,13 @@ STARTING_SEEDS = ("Water", "Fire", "Earth", "Wind", "Seed")
 PROMPT = "Instruct: Given a thing or concept, represent it to find related things and concepts\nQuery: "
 
 
-def extract_words(tokenizer, frequency=zipf_frequency):
+def load_dictionary(path=DICTIONARY):
+    with open(path, encoding="utf-8") as f:
+        return set(f.read().split())
+
+
+def extract_words(tokenizer, frequency=zipf_frequency, dictionary=None):
+    dictionary = load_dictionary() if dictionary is None else dictionary
     words = set()
     for token, token_id in tokenizer.get_vocab().items():
         if token.startswith("##") or token_id in tokenizer.all_special_ids:
@@ -45,7 +52,8 @@ def extract_words(tokenizer, frequency=zipf_frequency):
         if not re.fullmatch(r"[A-Za-z]{3,}", word):
             continue
         word = word.lower()
-        if frequency(word, "en") > 0:
+        # wordfreq's English data contains foreign words and fragments; the dictionary rejects them.
+        if word in dictionary and frequency(word, "en") > 0:
             words.add(word)
     missing = [seed for seed in STARTING_SEEDS if seed.lower() not in words]
     if missing:

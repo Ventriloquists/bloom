@@ -29,6 +29,36 @@ return {
   -- Discovery counts that trigger a milestone celebration (plus "every bloom").
   milestones = { 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 20000 },
 
+  -- Quests: grow a randomly chosen target. A hidden random walk of up to `walk_crosses` crosses
+  -- from the current garden (`fresh_bias` = chance to build on a word the walk just found)
+  -- proposes targets, stopping early once `enough` preferred targets turn up; the target's own
+  -- recipe chain (its par) is then replayed to prove it is reachable.
+  -- Targets with par in min_par..max_par, rarity tier <= max_tier, at least `min_letters`
+  -- letters, and a base word form (not an inflection) from an undiscovered family are
+  -- preferred. At most `verify_tries` chains are replayed per roll.
+  quest = {
+    walk_crosses = 18,
+    enough       = 2,
+    fresh_bias   = 0.7,
+    min_par      = 2,
+    max_par      = 5,
+    max_tier     = 2,
+    min_letters  = 4,
+    verify_tries = 6,
+    -- Warmth = similarity of the closest discovered bloom to the target, rescaled from
+    -- floor..ceiling to 0..1 (random words sit around 0.28, close kin around 0.85).
+    warmth_floor   = 0.30,
+    warmth_ceiling = 0.85,
+    -- Warmth levels (last level whose `min` is reached wins); `key` selects strings/ text.
+    warmth = {
+      { key = "cold",      min = 0,    color = "sky" },
+      { key = "cool",      min = 0.25, color = "green" },
+      { key = "warm",      min = 0.5,  color = "yellow" },
+      { key = "hot",       min = 0.75, color = "orange" },
+      { key = "scorching", min = 0.95, color = "pink" },
+    },
+  },
+
   fonts = {
     display = "assets/fonts/ArchivoBlack-Regular.ttf",
     body    = "assets/fonts/SpaceMono-Bold.ttf",

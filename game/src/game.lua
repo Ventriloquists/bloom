@@ -7,6 +7,7 @@ local Flower = require("src.flower")
 local Petals = require("src.petals")
 local Sound = require("src.sound")
 local Save = require("src.save")
+local Quest = require("src.quest")
 
 local t = i18n.t
 local lg = love.graphics
@@ -147,7 +148,7 @@ end
 -- State -----------------------------------------------------------------------------------
 
 local function freshGarden()
-  local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time" }
+  local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time", questsDone = 0 }
   for id = 1, config.start_count do
     garden.discovered[#garden.discovered + 1] = id
     garden.known[id] = true
@@ -223,9 +224,34 @@ local function clampItem(item)
   item.y = clamp(item.y, item.h / 2 + 8, H - item.h / 2 - 12)
 end
 
+-- The quest card sits top-right in the garden, or below the header when the window is narrow.
+local QUEST_W, QUEST_H, QUEST_H_EMPTY = 330, 168, 72
+
+local function questGeometry()
+  local _, _, cw = layoutMetrics()
+  local q = G.garden.quest
+  local x, y = cw - QUEST_W - 30, 26
+  if x < 60 + theme.fonts.hero:getWidth(t("title")) then x, y = 34, 140 end
+  local h = q and QUEST_H or QUEST_H_EMPTY
+  local geo = { x = x, y = y, w = QUEST_W, h = h }
+  if q then
+    local label = q.done and t("quest_next") or t("quest_skip")
+    local bw = theme.fonts.sticker:getWidth(label) + 22
+    geo.button = { x = x + QUEST_W - bw - 14, y = y + h - 38, w = bw, h = 26, label = label, done = q.done }
+  end
+  return geo
+end
+
+-- The card's rectangle while it is shown, so planting and tidying can keep clear of it.
+local function questRect()
+  if not G.garden.quest and not G.questBlocked then return nil end
+  return questGeometry()
+end
+
 local function freeSpot(id)
   local _, H, cw = layoutMetrics()
   local w = chipWidth(id)
+  local card = questRect()
   local best, bestD = nil, -1
   for _ = 1, 24 do
     local x = lerp(60 + w / 2, cw - 60 - w / 2, love.math.random())
@@ -233,6 +259,9 @@ local function freeSpot(id)
     local d = math.huge
     for _, it in ipairs(G.items) do
       d = math.min(d, math.abs(it.x - x) / (it.w + w) * 2 + math.abs(it.y - y) / CHIP_H)
+    end
+    if card and within(x, y, card.x - w / 2 - 12, card.y - CHIP_H / 2 - 12, card.w + w + 24, card.h + CHIP_H + 24) then
+      d = -0.5 -- only if every candidate spot is under the card
     end
     if d > bestD then best, bestD = { x, y }, d end
   end
@@ -335,6 +364,7 @@ local function buttons()
   return defs
 end
 
+
 -- Actions ---------------------------------------------------------------------------------
 
 local function poof(item)
@@ -344,7 +374,8 @@ end
 
 local function tidy()
   local _, _, cw = layoutMetrics()
-  local x, y = 40, 160
+  local card = questRect()
+  local x, y = 40, card and math.max(160, card.y + card.h + 18) or 160
   for _, it in ipairs(G.items) do
     if x + it.w > cw - 30 then x, y = 40, y + CHIP_H + 20 end
     it.tx, it.ty = x + it.w / 2, y + CHIP_H / 2
@@ -370,6 +401,62 @@ local function addFloater(x, y, text)
   table.insert(G.floaters, { x = x, y = y, text = text, t = 0 })
 end
 
+-- Quest ------------------------------------------------------------------------------------
+
+local function questActive()
+  local q = G.garden.quest
+  return q ~= nil and not q.done
+end
+
+local function refreshQuestBest()
+  local q = G.garden.quest
+  G.questBest = nil
+  if q then
+    local id, s = Quest.closest(G.brain, G.garden.discovered, q.target)
+    if id then G.questBest = { id = id, s = s } end
+  end
+end
+
+-- Starts a new quest. If none is reachable, an unfinished quest is kept (returns false).
+local function rollQuest()
+  local rolled = Quest.roll(G.brain, G.garden, G.garden.quest and G.garden.quest.target)
+  if rolled then
+    G.garden.quest = { target = rolled.target, par = rolled.par, crosses = 0, done = false }
+    G.questChain, G.questBlocked = rolled.chain, nil
+    markDirty()
+  elseif not questActive() then
+    G.garden.quest, G.questChain = nil, nil
+    G.questBlocked = G.recipeVersion -- retried once a new recipe has been tried
+  end
+  refreshQuestBest()
+  return rolled ~= nil
+end
+
+-- A new bloom either completes the quest or may bring the garden closer to its target.
+local function questDiscovered(id, item)
+  local q = G.garden.quest
+  local s = G.brain:similarity(id, q.target)
+  if id == q.target then
+    q.done = true
+    G.garden.questsDone = G.garden.questsDone + 1
+    G.questBest = { id = id, s = s }
+    table.insert(G.banners, { quest = id, n = G.garden.questsDone, crosses = q.crosses, par = q.par, t = 0 })
+  elseif not G.questBest or s > G.questBest.s then
+    G.questBest = { id = id, s = s }
+    addFloater(item.x, item.y + CHIP_H, t("float_warmer"))
+  end
+end
+
+local function pressQuestButton()
+  local wasDone = G.garden.quest and G.garden.quest.done
+  if rollQuest() then
+    Sound.play(wasDone and "bloom" or "pick", wasDone and 1.1 or 0.9)
+  else
+    G.toast = { text = t("toast_no_quest"), t = 0 }
+    Sound.play("poof", 0.8)
+  end
+end
+
 local function finishMerge(m)
   removeItem(m.a)
   removeItem(m.b)
@@ -383,6 +470,7 @@ local function finishMerge(m)
     G.untried = G.untried - 1
     G.recipeVersion = G.recipeVersion + 1
     G.layoutDirty = true
+    if questActive() then G.garden.quest.crosses = G.garden.quest.crosses + 1 end
   end
   local isNew = discover(result, ia, ib)
   local item = newItem(result, m.mx, m.my, true)
@@ -400,6 +488,7 @@ local function finishMerge(m)
       G.shake = math.max(G.shake, 3 + 3 * (tier - 3))
     end
     table.insert(G.banners, { id = result, a = ia, b = ib, t = 0, tier = tier })
+    if questActive() then questDiscovered(result, item) end
     if G.pendingMilestone then
       table.insert(G.banners, { milestone = G.pendingMilestone, t = 0 })
       G.pendingMilestone = nil
@@ -419,6 +508,7 @@ local function doReset()
   refreshProgress()
   G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
   G.genCache, G.usesCache, G.flash, G.pendingMilestone = {}, {}, {}, nil
+  G.questChain, G.questBest, G.questBlocked = nil, nil, nil
   G.recipeVersion = G.recipeVersion + 1
   G.drag, G.dropTarget, G.hoverKey, G.lastClick = nil, nil, nil, { t = -1 }
   G.layoutDirty = true
@@ -485,6 +575,10 @@ function Game.init(brain)
   else
     G.garden = freshGarden()
   end
+  G.garden.questsDone = G.garden.questsDone or 0
+  local q = G.garden.quest
+  if q and G.garden.known[q.target] then q.done = true end
+  refreshQuestBest()
   refreshProgress()
   G.dots = nil
   return G
@@ -542,6 +636,10 @@ function Game.spawn(id, x, y)
   return item
 end
 
+-- Quest hooks for the self-test: roll a new quest, and the quest card's geometry (with .button).
+function Game.rollQuest() return rollQuest() end
+function Game.questCard() return questGeometry() end
+
 function Game.resize()
   G.layoutDirty = true
   G.dots = nil
@@ -588,6 +686,10 @@ function Game.update(dt)
   G.scrollTarget = clamp(G.scrollTarget, 0, maxScroll())
   G.scroll = lerp(G.scroll, G.scrollTarget, 1 - math.exp(-18 * dt))
 
+  if not G.garden.quest and G.questBlocked ~= G.recipeVersion and #G.garden.discovered < G.brain.count then
+    rollQuest()
+  end
+
   local mx, my = love.mouse.getPosition()
   if G.drag then
     local it = G.drag.item
@@ -627,7 +729,7 @@ function Game.update(dt)
 
   local b = G.banners[1]
   if b then
-    if b.milestone and not b.started then
+    if (b.milestone or b.quest) and not b.started then
       b.started = true
       Sound.play("fanfare", 1)
       local _, _, gw = layoutMetrics()
@@ -688,6 +790,11 @@ function Game.mousepressed(mx, my, button)
         pressButton(b.key)
         return
       end
+    end
+    local qb = questGeometry().button
+    if qb and within(mx, my, qb.x, qb.y, qb.w, qb.h) and not itemAt(mx, my) then
+      pressQuestButton()
+      return
     end
     if mx >= cw then
       local sg = sidebarGeometry()
@@ -903,6 +1010,93 @@ local function drawButtons()
   end
 end
 
+local function fitText(font, text, maxW)
+  if font:getWidth(text) <= maxW then return text end
+  local ell = t("ellipsis")
+  while #text > 1 and font:getWidth(text .. ell) > maxW do
+    text = text:sub(1, (utf8.offset(text, -1) or #text) - 1)
+  end
+  return text .. ell
+end
+
+local function drawSticker(label, fill, cx, cy, rot)
+  local lw = theme.fonts.sticker:getWidth(label) + 18
+  lg.push()
+  lg.translate(cx, cy)
+  lg.rotate(rot)
+  theme.card(-lw / 2, -12, lw, 26, fill, { shadow = 3, radius = 6, border = 2.5 })
+  theme.color(theme.onColor(fill))
+  lg.setFont(theme.fonts.sticker)
+  lg.print(label, math.floor(-lw / 2 + 9), -9)
+  lg.pop()
+end
+
+local function drawQuest()
+  local q = G.garden.quest
+  if not q and not G.questBlocked then return end
+  local g = questGeometry()
+  local small = theme.fonts.small
+  theme.card(g.x, g.y, g.w, g.h, (q and q.done) and theme.green or theme.cream, { shadow = 5, radius = 14 })
+  local label = (q and q.done) and t("quest_complete_label") or t("quest_label", { n = G.garden.questsDone + 1 })
+  drawSticker(label, (q and q.done) and theme.pink or theme.violet,
+    g.x + 26 + theme.fonts.sticker:getWidth(label) / 2, g.y + 2, -0.05)
+  if not q then
+    lg.setFont(small)
+    theme.color(theme.ink, 0.8)
+    lg.printf(t("quest_none"), g.x + 16, g.y + 24, g.w - 32, "left")
+    return
+  end
+
+  Flower.draw(Flower.styleFor(G.brain, q.target), g.x + 38, g.y + 52, 22, G.time * 0.5, 2.5)
+  lg.setFont(small)
+  theme.color(theme.ink, 0.7)
+  lg.print(q.done and t("quest_goal_done") or t("quest_goal"), g.x + 72, g.y + 22)
+  lg.setFont(theme.fonts.heading)
+  theme.color(theme.ink)
+  lg.print(fitText(theme.fonts.heading, G.brain:name(q.target), g.w - 88), g.x + 72, g.y + 36)
+
+  local s = q.done and 1 or (G.questBest and G.questBest.s or 0)
+  local frac, level = Quest.warmth(s)
+  local def = config.quest.warmth[level]
+  local fill = theme[def.color] or theme.pink
+  local wl = t("warmth_" .. def.key)
+  local lw = theme.fonts.sticker:getWidth(wl) + 14
+  local bx, by = g.x + 16, g.y + 82
+  local bw = g.w - 32 - lw - 8
+  theme.card(bx, by, bw, 16, theme.white, { shadow = 0, radius = 8, border = 2 })
+  G.questFrac = lerp(G.questFrac or frac, frac, 0.12)
+  theme.color(fill)
+  lg.rectangle("fill", bx + 2, by + 2, math.max(0, (bw - 4) * G.questFrac), 12, 6, 6)
+  theme.card(bx + bw + 8, by - 3, lw, 22, fill, { shadow = 2, radius = 5, border = 2 })
+  theme.color(theme.onColor(fill))
+  lg.setFont(theme.fonts.sticker)
+  lg.print(wl, bx + bw + 15, by)
+
+  lg.setFont(small)
+  theme.color(theme.ink, 0.8)
+  local line
+  if q.done then
+    line = t("quest_found", { n = q.crosses, par = q.par })
+  else
+    local closest = G.questBest and G.brain:name(G.questBest.id) or ""
+    line = fitText(small, t("quest_closest", { name = closest }), g.w - 32)
+  end
+  lg.print(line, g.x + 16, g.y + 106)
+  if not q.done then
+    lg.print(t("quest_crosses", { n = q.crosses, par = q.par }), g.x + 16, g.y + g.h - 32)
+  end
+
+  local b = g.button
+  local mx, my = love.mouse.getPosition()
+  local hover = within(mx, my, b.x, b.y, b.w, b.h)
+  local off = (hover and love.mouse.isDown(1)) and 2 or (hover and -1 or 0)
+  theme.card(b.x + off, b.y + off, b.w, b.h, b.done and theme.yellow or theme.white,
+    { shadow = math.max(0, 3 - off), radius = 7, border = 2 })
+  theme.color(theme.ink)
+  lg.setFont(theme.fonts.sticker)
+  lg.print(b.label, math.floor(b.x + off + 11), math.floor(b.y + off + (b.h - theme.fonts.sticker:getHeight()) / 2))
+end
+
 local function drawItems()
   local dragItem = G.drag and G.drag.item
   for _, it in ipairs(G.items) do
@@ -1083,11 +1277,8 @@ local function bannerSlide(b)
   return 1
 end
 
-local function drawMilestone(b, cw)
+local function drawCelebration(b, cw, label, labelFill, title, sub)
   local k = bannerSlide(b)
-  local complete = b.milestone >= G.brain.count
-  local title = complete and t("milestone_complete") or t("milestone_title", { n = b.milestone })
-  local sub = complete and t("milestone_complete_sub") or t("milestone_sub")
   local w = math.min(cw - 40, math.max(theme.fonts.banner:getWidth(title), theme.fonts.body:getWidth(sub)) + 120)
   local h = 128
   local y = lerp(-h - 20, 140, k)
@@ -1098,12 +1289,11 @@ local function drawMilestone(b, cw)
   for i = 0, 1 do
     Flower.draw(decoStyles[3 + i], (i == 0 and -1 or 1) * (w / 2 - 6), -h / 2 + 8, 26, b.t * (i == 0 and 2 or -2), 2.5)
   end
-  local label = t("milestone_label")
   local lw = theme.fonts.sticker:getWidth(label) + 18
   lg.push()
   lg.translate(0, -h / 2 + 2)
   lg.rotate(0.05)
-  theme.card(-lw / 2, -12, lw, 26, theme.violet, { shadow = 3, radius = 6, border = 2.5 })
+  theme.card(-lw / 2, -12, lw, 26, labelFill, { shadow = 3, radius = 6, border = 2.5 })
   theme.color(theme.white)
   lg.setFont(theme.fonts.sticker)
   lg.print(label, -lw / 2 + 9, -9)
@@ -1115,10 +1305,23 @@ local function drawMilestone(b, cw)
   lg.pop()
 end
 
+local function drawMilestone(b, cw)
+  local complete = b.milestone >= G.brain.count
+  local title = complete and t("milestone_complete") or t("milestone_title", { n = b.milestone })
+  local sub = complete and t("milestone_complete_sub") or t("milestone_sub")
+  drawCelebration(b, cw, t("milestone_label"), theme.violet, title, sub)
+end
+
+local function drawQuestBanner(b, cw)
+  drawCelebration(b, cw, t("quest_banner_label", { n = b.n }), theme.pink, t("quest_banner_title"),
+    t("quest_banner_sub", { name = G.brain:name(b.quest), n = b.crosses, par = b.par }))
+end
+
 local function drawBanner(cw)
   local b = G.banners[1]
   if not b then return end
   if b.milestone then return drawMilestone(b, cw) end
+  if b.quest then return drawQuestBanner(b, cw) end
   local k = bannerSlide(b)
   local tier = b.tier or 1
   local name = G.brain:name(b.id)
@@ -1316,6 +1519,7 @@ function Game.draw()
   drawHint(cw, H)
   lg.pop()
   drawButtons()
+  drawQuest()
   drawControls(cw, H)
   drawSidebar()
   lg.push()

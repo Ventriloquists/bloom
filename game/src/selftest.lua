@@ -155,6 +155,164 @@ local function testProgress(brain, check)
   Save.erase()
 end
 
+local function renderTo(filename)
+  local lg = love.graphics
+  local canvas = lg.newCanvas(lg.getDimensions())
+  lg.push("all")
+  lg.setCanvas(canvas)
+  Game.draw()
+  lg.pop()
+  if filename then canvas:newImageData():encode("png", filename) end
+end
+
+local function testQuest(brain, check)
+  local Quest = require("src.quest")
+  local strings = require("strings." .. config.language)
+  local warmthBad = {}
+  for _, def in ipairs(config.quest.warmth) do
+    if strings["warmth_" .. def.key] == nil then warmthBad[#warmthBad + 1] = def.key end
+  end
+  local lo, loLevel = Quest.warmth(-1)
+  local hi, hiLevel = Quest.warmth(1)
+  check("test_quest_strings", #warmthBad == 0 and lo == 0 and loLevel == 1 and hi == 1
+    and hiLevel == #config.quest.warmth, table.concat(warmthBad, ", "))
+
+  Save.erase()
+  Game.init(brain)
+  local G = Game.state()
+  local noQuestAtInit = G.garden.quest == nil
+  Game.update(1 / 60)
+  local q = G.garden.quest
+  check("test_quest_roll", noQuestAtInit and q and not G.garden.known[q.target] and not q.done
+    and q.crosses == 0 and q.par >= 1 and q.par == #G.questChain, q and brain:name(q.target))
+  info(t("test_quest_info", { name = brain:name(q.target), par = q.par }))
+
+  local t0 = love.timer.getTime()
+  for _ = 1, 5 do Game.rollQuest() end
+  local ms = (love.timer.getTime() - t0) * 200
+  check("test_quest_speed", ms < 250, string.format("%.1f", ms))
+  info(t("test_quest_speed_info", { ms = string.format("%.1f", ms) }))
+  q = G.garden.quest
+
+  G.items = {}
+  local card, clear = Game.questCard(), true
+  for _ = 1, 12 do
+    G.search = brain.lower[1]
+    G.layoutDirty = true
+    local it = Game.plantTopMatch()
+    if it.x + it.w / 2 > card.x and it.x - it.w / 2 < card.x + card.w
+        and it.y + it.h / 2 > card.y and it.y - it.h / 2 < card.y + card.h then
+      clear = false
+    end
+  end
+  local tidyX = 28 + theme.fonts.button:getWidth(t("btn_clear")) + 46 + 10
+  Game.mousepressed(tidyX, love.graphics.getHeight() - 45, 1)
+  for _ = 1, 120 do Game.update(1 / 60) end
+  for _, it in ipairs(G.items) do
+    if it.y - it.h / 2 < card.y + card.h and it.x + it.w / 2 > card.x then clear = false end
+  end
+  check("test_quest_clear", clear and #G.items == 12, #G.items)
+  G.items = {}
+
+  local bestS = -math.huge
+  for _, id in ipairs(G.garden.discovered) do bestS = math.max(bestS, brain:similarity(id, q.target)) end
+  check("test_quest_warmth", G.questBest and math.abs(G.questBest.s - bestS) < 1e-9, G.questBest and G.questBest.s)
+
+  -- Replay the quest's own chain through the garden: it must grow exactly the promised blooms.
+  local chain = G.questChain
+  G.questBest = { id = 1, s = -2 }
+  local replayOk, crossesOk = true, true
+  for i, step in ipairs(chain) do
+    local got = Game.combineIds(step[1], step[2])
+    if got ~= step[3] then replayOk = false end
+    if i == 1 then
+      if #chain > 1 then
+        local warmer = #G.floaters == 1 and G.floaters[1].text == t("float_warmer") and G.questBest.id == got
+        check("test_quest_warmer", warmer, #G.floaters)
+      end
+      Game.combineIds(step[1], step[2])
+      crossesOk = q.crosses == 1
+    end
+    G.items = {}
+  end
+  check("test_quest_reach", replayOk and G.garden.known[q.target], brain:name(q.target))
+  check("test_quest_crosses", crossesOk and q.crosses == q.par, q.crosses .. "/" .. q.par)
+  local banner
+  for _, b in ipairs(G.banners) do if b.quest then banner = b end end
+  check("test_quest_complete", q.done and G.garden.questsDone == 1 and banner and banner.quest == q.target
+    and banner.n == 1 and Quest.warmth(G.questBest.s) == 1, G.garden.questsDone)
+  while G.banners[1] ~= banner do table.remove(G.banners, 1) end
+  Game.update(1 / 60)
+  renderTo("quest-banner.png")
+  G.banners = {}
+  renderTo("quest-done.png")
+
+  local doneTarget = q.target
+  Game.save()
+  Game.init(brain)
+  G = Game.state()
+  local sq = G.garden.quest
+  check("test_quest_save", sq and sq.target == doneTarget and sq.done and sq.crosses == q.crosses
+    and sq.par == q.par and G.garden.questsDone == 1, sq and brain:name(sq.target))
+
+  local b = Game.questCard().button
+  Game.mousepressed(b.x + 4, b.y + 4, 1)
+  local nq = G.garden.quest
+  check("test_quest_next", nq and not nq.done and nq.target ~= doneTarget and nq.crosses == 0
+    and G.garden.questsDone == 1, nq and brain:name(nq.target))
+  renderTo("quest.png")
+  Game.save()
+  Game.init(brain)
+  G = Game.state()
+  check("test_quest_save", G.garden.quest.target == nq.target and not G.garden.quest.done
+    and G.questBest ~= nil, brain:name(G.garden.quest.target))
+
+  b = Game.questCard().button
+  local cx, cy = b.x + b.w / 2, b.y + b.h / 2
+  local cover = Game.spawn(1, cx, cy)
+  local covered = G.garden.quest.target
+  Game.mousepressed(cx, cy, 1)
+  check("test_quest_cover", G.drag and G.drag.item == cover and G.garden.quest.target == covered)
+  Game.mousereleased(cx, cy, 1)
+  G.items = {}
+
+  b = Game.questCard().button
+  local skipped = G.garden.quest.target
+  Game.mousepressed(b.x + 4, b.y + 4, 1)
+  check("test_quest_skip", G.garden.quest.target ~= skipped and not G.garden.quest.done
+    and G.garden.questsDone == 1, brain:name(G.garden.quest.target))
+
+  local x = 28
+  for _, key in ipairs({ "btn_clear", "btn_tidy",
+    require("src.sound").muted and "btn_unmute" or "btn_mute" }) do
+    x = x + theme.fonts.button:getWidth(t(key)) + 46
+  end
+  local y = love.graphics.getHeight() - 45
+  Game.mousepressed(x + 10, y, 1)
+  Game.mousepressed(x + 10, y, 1)
+  local cleared = G.garden.quest == nil and G.garden.questsDone == 0
+  Game.update(1 / 60)
+  check("test_quest_reset", cleared and G.garden.quest and not G.garden.known[G.garden.quest.target])
+
+  -- A garden whose every cross is already known has no reachable quest.
+  local fixture = setmetatable({ count = config.start_count + 1, overrides = {} }, { __index = brain })
+  for i = 1, fixture.count do
+    for j = i, fixture.count do fixture.overrides[Brain.key(i, j)] = 1 end
+  end
+  Save.erase()
+  Game.init(fixture)
+  G = Game.state()
+  Game.update(1 / 60)
+  check("test_quest_none", G.garden.quest == nil and G.questBlocked ~= nil)
+  renderTo("quest-none.png")
+  G.garden.quest = { target = fixture.count, par = 1, crosses = 0, done = false }
+  b = Game.questCard().button
+  Game.mousepressed(b.x + 4, b.y + 4, 1)
+  check("test_quest_keep", G.garden.quest and G.garden.quest.target == fixture.count
+    and G.toast and G.toast.text == t("toast_no_quest"))
+  Save.erase()
+end
+
 function SelfTest.run(brain)
   local passed, failed = 0, 0
   local function check(key, ok, detail)
@@ -362,6 +520,7 @@ function SelfTest.run(brain)
   Save.erase()
 
   testProgress(brain, check)
+  testQuest(brain, check)
 
   -- Milestones, rarity feedback, known-result feedback, stats and keyboard planting.
   Game.init(brain)
