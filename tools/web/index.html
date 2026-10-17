@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Grow a universe from five seeds. A botanical discovery game with 20,032 blooms, optional quests, and hard mode.">
+  <title>Bloomcraft - Grow something unexpected</title>
+  <style>
+    :root { color-scheme: light; font-family: ui-monospace, monospace; color: #1a1424; background: #fff5e0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header, footer { max-width: 1360px; margin: auto; padding: 16px 24px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font: 900 clamp(26px, 4vw, 40px)/1 system-ui, sans-serif; letter-spacing: -1px; color: #d91854; }
+    p { line-height: 1.6; }
+    button, a { color: inherit; }
+    button { font: bold 14px ui-monospace, monospace; border: 3px solid #1a1424; background: #ffca3d; border-radius: 10px; padding: 12px 20px; cursor: pointer; box-shadow: 3px 3px #1a1424; }
+    button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 4px solid #7b2bbf; outline-offset: 4px; }
+    #stage { max-width: 1360px; margin: auto; position: relative; background: #1a1424; border: 3px solid #1a1424; }
+    canvas { display: block; width: 100%; height: auto; }
+    #launch { padding: 60px 24px; text-align: center; background: #fff5e0; }
+    #status { white-space: pre-wrap; }
+    #canvas[hidden], #launch[hidden] { display: none; }
+    footer { font-size: 13px; }
+    .note { color: #5b5266; }
+    .error { color: #a40030; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>BLOOMCRAFT</h1>
+    <span>cross-pollinate the universe</span>
+    <button id="fullscreen" type="button" disabled>Fullscreen</button>
+  </header>
+  <main id="stage">
+    <section id="launch">
+      <h2>A universe from five seeds.</h2>
+      <p>Combine blooms, follow your curiosity, and grow something unexpected.</p>
+      <p class="note">Experimental desktop-browser build. Keyboard and mouse recommended.<br>
+        Loads about 25 MB. The first garden may take a moment to grow.</p>
+      <button id="play" type="button">LET'S GROW</button>
+      <p id="status" role="status" aria-live="polite">No account. No analytics. Everything runs on your device.</p>
+    </section>
+    <canvas id="canvas" width="1360" height="840" tabindex="0" aria-label="Bloomcraft game. Press F1 for controls." hidden></canvas>
+  </main>
+  <footer>
+    <p id="save-status" role="status" aria-live="polite">Browser saves will sync while you play.</p>
+    <p>Click a seed to plant it. Drop one bloom onto another to combine. Type + Enter to search and plant.
+      F1 opens help and reduced-motion settings.</p>
+    <p class="note">Browser progress is stored by this browser on this site, not in the desktop app.
+      Clearing site data or using private browsing can erase it. Keep a desktop copy for long-term play.</p>
+    <p><a href="credits.txt">Credits</a> &middot;
+      <a href="licenses/wordfreq-NOTICE.txt">Word-frequency data notices</a> &middot;
+      Powered by <a href="https://love2d.org/">LOVE</a> and
+      <a href="https://github.com/Davidobot/love.js">love.js</a></p>
+  </footer>
+  <script>
+    const canvas = document.getElementById("canvas");
+    const status = document.getElementById("status");
+    const play = document.getElementById("play");
+    const fullscreen = document.getElementById("fullscreen");
+    let started = false;
+    let syncing = false;
+    const saveStatus = document.getElementById("save-status");
+    function syncProgress() {
+      if (syncing || !Module.syncFilesystem) return;
+      syncing = true;
+      Module.syncFilesystem(error => {
+        syncing = false;
+        saveStatus.className = error ? "error" : "note";
+        saveStatus.textContent = error
+          ? "Browser storage failed. Keep this tab open; saving will retry."
+          : "Progress synced to this browser.";
+        if (error) console.error("Browser save failed:", error);
+      });
+    }
+    function fail(message) {
+      document.getElementById("launch").hidden = false;
+      status.className = "error";
+      status.textContent = message + "\nReload to retry, or use the desktop version.";
+      console.error(message);
+    }
+    function loadScript(url) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = url;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Could not load " + url));
+        document.body.appendChild(script);
+      });
+    }
+    var Module = {
+      arguments: ["./game.love"],
+      INITIAL_MEMORY: 536870912,
+      canvas,
+      print: console.log.bind(console),
+      printErr: console.error.bind(console),
+      setStatus(text) { if (text) status.textContent = text; },
+      onAbort(reason) { fail("The browser runtime stopped: " + reason); },
+      monitorRunDependencies(left) {
+        status.textContent = left ? "Loading the garden..." : "Growing 20,032 blooms...";
+      },
+      postRun: [function () {
+        document.getElementById("launch").hidden = true;
+        canvas.hidden = false;
+        fullscreen.disabled = false;
+        canvas.focus();
+      }]
+    };
+    // love.js expects these hooks when switching the canvas to fullscreen.
+    function FullScreenHook() {}
+    function goFullScreen() {
+      if (!canvas.requestFullscreen) { fail("Fullscreen is unavailable in this browser."); return; }
+      canvas.requestFullscreen().catch(error => fail(error.message));
+    }
+    fullscreen.addEventListener("click", goFullScreen);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) syncProgress();
+    });
+    canvas.addEventListener("contextmenu", event => event.preventDefault());
+    canvas.addEventListener("webglcontextlost", event => {
+      event.preventDefault();
+      fail("Graphics context lost. Your last saved progress is kept.");
+    });
+    window.addEventListener("keydown", event => {
+      if (document.activeElement === canvas && ["Tab", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "F1"].includes(event.key)) {
+        event.preventDefault();
+      }
+    });
+    play.addEventListener("click", async () => {
+      if (started) return;
+      started = true;
+      play.disabled = true;
+      status.textContent = "Downloading the garden...";
+      try {
+        await loadScript("game.js");
+        await loadScript("love.js");
+        await Love(Module);
+        syncProgress();
+        setInterval(syncProgress, 2000);
+      } catch (error) { fail(error.message); }
+    });
+  </script>
+</body>
+</html>

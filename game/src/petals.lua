@@ -16,6 +16,7 @@ local function spawn(p)
 end
 
 function Petals.burst(x, y, count, colors, speed)
+  if Petals.reducedMotion then return end
   for _ = 1, count do
     local a = love.math.random() * math.pi * 2
     local v = (speed or 260) * (0.4 + love.math.random() * 0.8)
@@ -28,6 +29,10 @@ function Petals.burst(x, y, count, colors, speed)
 end
 
 function Petals.update(dt, w, h)
+  if Petals.reducedMotion then
+    Petals.list = {}
+    return
+  end
   Petals.ambientTimer = Petals.ambientTimer - dt
   if Petals.ambientTimer <= 0 then
     Petals.ambientTimer = 0.35 + love.math.random() * 0.4

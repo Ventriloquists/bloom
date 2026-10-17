@@ -139,7 +139,8 @@ local function testProgress(brain, check)
   end
   local y = love.graphics.getHeight() - 45
   Game.mousepressed(x + 10, y, 1)
-  Game.mousepressed(x + 10, y, 1)
+  Game.keypressed("tab")
+  Game.keypressed("return")
   check("test_pairs_reset", G.untried == seeds * (seeds + 1) / 2 and next(G.garden.recipes) == nil)
   Game.save()
   G = Game.init(fixture)
@@ -289,7 +290,8 @@ local function testQuest(brain, check)
   end
   local y = love.graphics.getHeight() - 45
   Game.mousepressed(x + 10, y, 1)
-  Game.mousepressed(x + 10, y, 1)
+  Game.keypressed("tab")
+  Game.keypressed("return")
   local cleared = G.garden.quest == nil and G.garden.questsDone == 0
   Game.update(1 / 60)
   check("test_quest_reset", cleared and G.garden.quest and not G.garden.known[G.garden.quest.target])
@@ -509,6 +511,7 @@ local function testHard(brain, check)
 end
 
 function SelfTest.run(brain)
+  assert(require("src.storage").erase("settings.sav"))
   local passed, failed = 0, 0
   local function check(key, ok, detail)
     if ok then
@@ -780,6 +783,7 @@ function SelfTest.run(brain)
   check("test_reach", #G.garden.discovered > 300, #G.garden.discovered)
   Save.erase()
 
+  require("src.release_test").run(brain, check)
   print(t("test_summary", { passed = passed, failed = failed }))
   return failed == 0
 end

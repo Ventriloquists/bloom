@@ -1,19 +1,20 @@
 -- The "brain": Qwen3-Embedding vectors for every element, and the combination rule.
-local ffi = require("ffi")
 local config = require("src.config")
 local i18n = require("src.i18n")
 
 local Brain = {}
 Brain.__index = Brain
 
--- Reads little-endian 32-bit values into a flat 1-based Lua array (plain tables are much faster
--- than FFI cdata when LuaJIT runs in interpreter mode, as LÖVE does on some platforms).
-local function readArray(path, expected, ctype)
+-- Explicit little-endian decoding also works in love.js, which has no native FFI.
+-- Plain arrays keep the scoring loop fast even without LuaJIT compilation.
+local function readArray(path, expected, format)
   local bytes = love.filesystem.read(path)
   assert(bytes and #bytes == expected * 4, i18n.t("err_data_missing"))
-  local ptr = ffi.cast(ctype or "const float*", bytes)
   local out = {}
-  for i = 0, expected - 1 do out[i + 1] = ptr[i] end
+  local offset = 1
+  for i = 1, expected do
+    out[i], offset = love.data.unpack(format or "<f", bytes, offset)
+  end
   return out
 end
 
@@ -52,7 +53,7 @@ function Brain.new()
   self.hub = readArray(config.data.hub, self.count)
   self.style = readArray(config.data.style, self.count * 3)
   self.freq = readArray(config.data.freq, self.count)
-  self.family = readArray(config.data.family, self.count, "const int32_t*")
+  self.family = readArray(config.data.family, self.count, "<i4")
   self.lower = {}
   for id, n in ipairs(self.names) do self.lower[id] = n:lower() end
   self:buildBounds()

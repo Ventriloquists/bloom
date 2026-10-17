@@ -36,6 +36,7 @@ function love.load(args)
     require("src.selftest").setupShot(brain)
   else
     Game.init(brain)
+    if not Game.state().settings.helpSeen then Game.openHelp(true) end
   end
 end
 
@@ -64,9 +65,17 @@ function love.mousepressed(x, y, button) if mode ~= "quit" then Game.mousepresse
 function love.mousereleased(x, y, button) if mode ~= "quit" then Game.mousereleased(x, y, button) end end
 function love.wheelmoved(x, y) if mode ~= "quit" then Game.wheelmoved(x, y) end end
 function love.textinput(text) if mode ~= "quit" then Game.textinput(text) end end
-function love.keypressed(key) if mode ~= "quit" then Game.keypressed(key) end end
+function love.keypressed(key, _, isrepeat) if mode ~= "quit" then Game.keypressed(key, isrepeat) end end
 function love.resize() if mode ~= "quit" then Game.resize() end end
+function love.focus(focused) if mode == "play" then Game.focus(focused) end end
 
 function love.quit()
-  if mode == "play" then Game.save() end
+  if mode == "play" then
+    Game.cancelDrag()
+    if not Game.save() then
+      local choice = love.window.showMessageBox(i18n.t("save_quit_title"), i18n.t("save_quit_body"),
+        { i18n.t("btn_resume"), i18n.t("btn_quit_unsaved"), enterbutton = 1, escapebutton = 1 }, "warning")
+      return choice ~= 2
+    end
+  end
 end

@@ -1,5 +1,6 @@
 -- Garden progress persistence. Elements are stored by name so saves survive vocabulary rebuilds.
 local config = require("src.config")
+local Storage = require("src.storage")
 
 local Save = {}
 
@@ -36,7 +37,7 @@ function Save.write(state, brain)
   lines[#lines + 1] = "N\t" .. (state.questsDone or 0)
   lines[#lines + 1] = "M\t" .. (state.muted and "1" or "0")
   lines[#lines + 1] = "S\t" .. (state.sort or "time")
-  return love.filesystem.write(fileFor(state.hard), table.concat(lines, "\n") .. "\n")
+  return Storage.write(fileFor(state.hard), table.concat(lines, "\n") .. "\n")
 end
 
 -- Reads the normal garden, or the hard-mode garden when `hard` is set.
@@ -44,9 +45,12 @@ function Save.read(brain, hard)
   local state = { discovered = {}, recipes = {}, firstFrom = {}, items = {}, recent = {}, muted = false,
     sort = "time", questsDone = 0, hard = hard or nil }
   local file = fileFor(hard)
-  if not love.filesystem.getInfo(file) then return nil end
+  local data, err, recovered = Storage.read(file)
+  if not data then return nil, err end
+  if not data:match("^V\t1\n") then return nil, "unsupported garden format: " .. file end
   local seen, inWindow = {}, {}
-  for line in love.filesystem.lines(file) do
+  local function finite(n) return n and n == n and math.abs(n) < math.huge end
+  for line in data:gmatch("[^\n]+") do
     local f = split(line)
     local tag = f[1]
     if tag == "D" then
@@ -63,7 +67,8 @@ function Save.read(brain, hard)
       if id and a and b then state.firstFrom[id] = { a, b } end
     elseif tag == "C" then
       local id, x, y = brain:find(f[2] or ""), tonumber(f[3]), tonumber(f[4])
-      if id and x and y then state.items[#state.items + 1] = { id = id, x = x, y = y } end
+      if not finite(x) or not finite(y) then return nil, "invalid bloom coordinates: " .. file end
+      if id and finite(x) and finite(y) then state.items[#state.items + 1] = { id = id, x = x, y = y } end
     elseif tag == "W" then
       local id = brain:find(f[2] or "")
       if id and not inWindow[id] then
@@ -72,34 +77,40 @@ function Save.read(brain, hard)
       end
     elseif tag == "Q" then
       local id, par, crosses = brain:find(f[2] or ""), tonumber(f[3]), tonumber(f[4])
-      if id and par and crosses then
+      if not finite(par) or not finite(crosses) or par < 1 or crosses < 0
+          or par % 1 ~= 0 or crosses % 1 ~= 0 then return nil, "invalid quest counts: " .. file end
+      if id and finite(par) and finite(crosses) and par >= 1 and crosses >= 0 then
         state.quest = { target = id, par = par, crosses = crosses, done = f[5] == "1" }
       end
     elseif tag == "N" then
-      state.questsDone = tonumber(f[2]) or 0
+      local n = tonumber(f[2])
+      if not finite(n) or n < 0 or n % 1 ~= 0 then return nil, "invalid completed quest count: " .. file end
+      if finite(n) and n >= 0 then state.questsDone = math.floor(n) end
     elseif tag == "M" then
       state.muted = f[2] == "1"
     elseif tag == "S" then
       state.sort = (f[2] == "name") and "name" or "time"
     end
   end
-  return state
+  return state, nil, recovered
 end
 
 function Save.erase(hard)
-  love.filesystem.remove(fileFor(hard))
+  return Storage.erase(fileFor(hard))
 end
 
 -- Which garden (normal or hard) was played last.
 function Save.readHard()
-  return (love.filesystem.read(config.mode_file) or ""):match("^hard") ~= nil
+  local data, err = Storage.read(config.mode_file)
+  if err then return nil, err end
+  return data == "hard\n"
 end
 
 function Save.writeHard(hard)
   if hard then
-    love.filesystem.write(config.mode_file, "hard\n")
+    return Storage.write(config.mode_file, "hard\n")
   else
-    love.filesystem.remove(config.mode_file)
+    return Storage.erase(config.mode_file)
   end
 end
 

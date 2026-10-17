@@ -1,7 +1,8 @@
 # Bloomcraft
 
-An Infinite-Craft-style crafting game built with [LÖVE](https://love2d.org) (`love.app`), where every
-combination is grown by the **Qwen3-Embedding-0.6B** model in this folder.
+An Infinite-Craft-style crafting game built with [LÖVE](https://love2d.org), where combinations
+grow from locally precomputed **Qwen3-Embedding-0.6B** vectors. Playing needs no model download,
+Python installation, account, or inference server. There are 20,032 possible blooms.
 
 ## Play
 
@@ -13,6 +14,18 @@ Drag seeds from the **Seed Vault** (right) into the garden and drop one bloom on
 cross-pollinate. Click a vault chip to plant it, double-click to clone, right-click (or drag back
 to the vault) to discard, and just start typing to search (prefix matches come first; **Enter**
 plants the top match). Progress saves automatically.
+
+First launch opens a short guide. **HELP / F1** reopens it, with sound, fullscreen, and
+**reduced motion** controls. Reduced motion removes screen shake, particles, animated flower
+rotation, flashing, and sliding discovery banners without changing crafting rules.
+Menu buttons support **Tab / Shift+Tab / arrows**, then **Enter / Space**. **Escape** cancels
+a drag without discarding the original bloom, clears search, or dismisses a dialog.
+The main toolbar wraps at smaller window sizes (minimum 960 x 600).
+
+**CLEAR** removes only loose blooms; discoveries and recipes stay in the vault. **RESET**
+opens a cancel-first confirmation showing which garden and how much progress will be reset.
+The other mode and accessibility preferences are preserved. A failed reset write does not
+replace the active garden.
 
 - **Rarity:** every term has a tier from its real-world word frequency: common, uncommon, rare
   or mythic. The tier shows as a gem on the chip, a sticker on the discovery banner, and a
@@ -178,3 +191,108 @@ products preserved, idempotent), and verify the export against the local tokeniz
 English dictionary.
 
 Fonts: Archivo Black and Space Mono (SIL Open Font License, see `game/assets/fonts/`).
+
+## Release candidates
+
+The build script produces local files only. It never uploads or publishes a release.
+
+### Downloadable desktop build
+
+```sh
+python3 tools/package_game.py
+# dist/Bloomcraft.love -- open with LOVE 11.4+ on macOS, Windows or Linux
+
+python3 tools/package_game.py --mac-app love.app
+# also produces dist/Bloomcraft-macOS.zip, including the local LOVE runtime
+```
+
+The macOS bundle runs without a separate LOVE install. It is **ad-hoc signed for local
+testing**, not Developer ID signed or notarized: public distribution still needs an Apple
+signing/notarization pass. The original runtime bundle is never modified. Native Windows
+and Linux standalone bundles are not generated; use the portable `.love` with LOVE installed.
+
+The `.love` archive uses deterministic ordering/timestamps and contains only runtime source,
+data, fonts, tests, and notices, not model weights, tools, saves, or workstation metadata.
+Each output has a `.sha256` file. The macOS ZIP is not byte-reproducible because signing and
+bundle metadata are platform-dependent.
+
+### Experimental browser build
+
+```sh
+npm ci
+npm run build:web
+python3 -m http.server 8765 --bind 127.0.0.1 --directory dist/web
+# visit http://127.0.0.1:8765/
+```
+
+`dist/Bloomcraft-web.zip` contains a complete static site with `index.html` at its root.
+Serve over HTTP(S), not `file://`. It uses love.js compatibility mode, so cross-origin
+isolation headers are not required. Click **LET'S GROW** to load the runtime. A desktop
+browser with WebAssembly/WebGL, keyboard and mouse is recommended; mobile is not a
+supported release target. Initial memory is 512 MiB and the download is roughly 25 MB.
+The browser runtime is LOVE 11.4; the native runtime used here is LOVE 11.5.
+
+Browser saves are separate from desktop saves and scoped to the site's origin. The wrapper
+syncs to IndexedDB every two seconds and when the page is hidden, with a visible status and
+retry on storage failure. Clearing site data/private browsing can erase progress. A forced
+tab kill may lose the last unsynced changes. The pinned runtime has a small, checked build-time
+adaptation exposing its filesystem sync function; upstream only syncs on `beforeunload`.
+
+The browser compiler has an upstream `uuid` advisory reported by `npm audit` (build-time
+dependency, not shipped as a browser Node module). Its UUID v4 call does not use the affected
+v3/v5/v6 buffer APIs, but upgrading the runtime/toolchain remains a pre-release maintenance
+item. Browser audio/performance and persistence need testing across the browsers you support;
+this is an experimental candidate, not a claim of full desktop parity.
+
+### Save safety and recovery
+
+Garden, mode, and accessibility files have checksummed writes. Before replacing a valid
+file, the game keeps and verifies its previous copy as `.bak`. A damaged primary garden
+loads from that backup with a notice. If neither copy is readable, loading fails explicitly
+rather than silently replacing progress with a fresh garden. Old version-1 saves still load.
+
+Write failures stay visible and retry every five seconds. Mode switching is blocked when
+the current garden cannot be saved, and quitting prompts before discarding unsaved changes.
+In-flight combinations finish before saving; focus loss also saves. Saves remain name-based,
+so vocabulary rebuilds retain matching discoveries.
+
+Save folders when running from source or opening the portable `.love` with LOVE:
+
+- macOS: `~/Library/Application Support/LOVE/bloomcraft/`
+- Windows: `%APPDATA%\LOVE\bloomcraft\`
+- Linux: `~/.local/share/love/bloomcraft/`
+
+Normal/hard progress is in `garden.sav` / `garden-hard.sav`; preferences are in `settings.sav`.
+LOVE uses a different location for a bundled macOS application:
+`~/Library/Application Support/bloomcraft/` (without the `LOVE/` parent). To move your
+existing source/portable garden to the bundled app, close both games and copy the contents
+of the old save folder into the bundled app's save folder. Back up both folders first.
+Back up the whole folder before manual recovery. With the game closed, copy a verified `.bak`
+over its matching primary file. Do not edit checksummed files directly. Tests and screenshots
+use the separate `bloomcraft-selftest` identity.
+
+### Release verification and remaining gates
+
+```sh
+python3 -m unittest tools.test_package_game -v
+./love.app/Contents/MacOS/love dist/Bloomcraft.love --selftest
+```
+
+The release regressions additionally cover modal input isolation, safe reset/cancel,
+settings persistence, failed writes/retries, corrupted-save recovery, pending merges, bounded
+search, drag cancellation, and toolbar/help layout at 960 x 600 and 1360 x 840. They render
+`release-*.png` screenshots to the test save directory for visual inspection.
+The browser candidate was also manually verified for drag-and-drop crafting, IndexedDB
+sync, reload followed by planting a restored discovery, and a visible storage-failure/retry
+state. This does not replace testing on all advertised browsers.
+
+Before a public launch:
+
+- Review the full vocabulary for the intended audience and age rating; it is dictionary-
+  filtered, not a curated all-ages content list.
+- Review third-party data licensing, especially wordfreq's guidance on transformed data.
+  Packaged credits describe the derived frequency data and include upstream attribution.
+  No new license is assigned to the game's original code by this publishing pass.
+- Sign/notarize the macOS build and playtest the platforms/browsers you intend to advertise.
+- Prepare original store artwork, an application icon, and platform-specific release metadata.
+- See `game/credits.txt` and the packaged `licenses/` folder for sources and notices.

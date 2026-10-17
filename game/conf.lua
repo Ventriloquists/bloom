@@ -3,7 +3,7 @@ local i18n = require("src.i18n")
 
 function love.conf(t)
   t.identity = config.identity
-  t.version = "11.5"
+  t.version = "11.4"
   t.window.title = i18n.t("window_title")
   t.window.width = 1360
   t.window.height = 840

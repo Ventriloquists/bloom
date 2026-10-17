@@ -9,6 +9,8 @@ local Sound = require("src.sound")
 local Save = require("src.save")
 local Quest = require("src.quest")
 local Recent = require("src.recent")
+local Settings = require("src.settings")
+local Dialog = require("src.dialog")
 
 local t = i18n.t
 local lg = love.graphics
@@ -22,6 +24,7 @@ local BANNER_TIME = 2.6
 local RING_TIME, FLOAT_TIME = 0.65, 1.1
 
 local G -- current game state
+local buttons
 
 -- Helpers ---------------------------------------------------------------------------------
 
@@ -90,6 +93,12 @@ local function layoutMetrics()
 end
 
 local function markDirty() G.saveTimer = 0.4 end
+local function animationTime() return G.settings.reducedMotion and 0 or G.time end
+
+local function saveFailed(err)
+  G.saveError = t("save_failed")
+  print(t("save_error_detail", { detail = tostring(err) }))
+end
 
 -- Flower icons are rendered once (antialiased, via a small MSAA stamp) and packed into shared
 -- atlas pages, so thousands of discoveries cost a few textures instead of one canvas each.
@@ -250,7 +259,7 @@ end
 local function clampItem(item)
   local _, H, cw = layoutMetrics()
   item.x = clamp(item.x, item.w / 2 + 8, cw - item.w / 2 - 12)
-  item.y = clamp(item.y, item.h / 2 + 8, H - item.h / 2 - 12)
+  item.y = clamp(item.y, item.h / 2 + 8, buttons()[1].y - item.h / 2 - 12)
 end
 
 -- The quest card sits top-right in the garden, or below the header when the window is narrow.
@@ -284,7 +293,7 @@ local function freeSpot(id)
   local best, bestD = nil, -1
   for _ = 1, 24 do
     local x = lerp(60 + w / 2, cw - 60 - w / 2, love.math.random())
-    local y = lerp(170, H - 120, love.math.random())
+    local y = lerp(170, buttons()[1].y - CHIP_H / 2 - 12, love.math.random())
     local d = math.huge
     for _, it in ipairs(G.items) do
       d = math.min(d, math.abs(it.x - x) / (it.w + w) * 2 + math.abs(it.y - y) / CHIP_H)
@@ -388,24 +397,27 @@ end
 
 -- Buttons ---------------------------------------------------------------------------------
 
-local function buttons()
-  local _, H = layoutMetrics()
+buttons = function()
+  local _, H, cw = layoutMetrics()
   local defs = {
     { key = "clear", label = t("btn_clear"), fill = theme.cream },
     { key = "tidy", label = t("btn_tidy"), fill = theme.green },
     { key = "mute", label = Sound.muted and t("btn_unmute") or t("btn_mute"), fill = theme.sky },
-    { key = "reset", label = (G.resetUntil > G.time) and t("btn_reset_confirm") or t("btn_reset"), fill = theme.pink },
+    { key = "reset", label = t("btn_reset"), fill = theme.pink },
     { key = "mode", label = G.garden.hard and t("btn_mode_hard") or t("btn_mode_normal"),
       fill = G.garden.hard and theme.violet or theme.white },
+    { key = "help", label = t("btn_help"), fill = theme.yellow },
   }
-  local x, y = 28, H - 66
+  local x, row = 28, 0
   for _, b in ipairs(defs) do
     b.w = theme.fonts.button:getWidth(b.label) + 32
     b.text = theme.onColor(b.fill)
     b.h = 42
-    b.x, b.y = x, y
+    if x + b.w > cw - 20 then x, row = 28, row + 1 end
+    b.x, b.row = x, row
     x = x + b.w + 14
   end
+  for _, b in ipairs(defs) do b.y = H - 66 - (row - b.row) * 54 end
   return defs
 end
 
@@ -424,6 +436,9 @@ local function tidy()
   for _, it in ipairs(G.items) do
     if x + it.w > cw - 30 then x, y = 40, y + CHIP_H + 20 end
     it.tx, it.ty = x + it.w / 2, y + CHIP_H / 2
+    local target = { x = it.tx, y = it.ty, w = it.w, h = it.h }
+    clampItem(target)
+    it.tx, it.ty = target.x, target.y
     x = x + it.w + 18
   end
   markDirty()
@@ -565,8 +580,10 @@ end
 
 local function doReset()
   local hard = G.garden.hard
-  Save.erase(hard)
-  G.garden = freshGarden(hard)
+  local fresh = freshGarden(hard)
+  local ok, err = Save.write(fresh, G.brain)
+  if not ok then saveFailed(err); return end
+  G.garden = fresh
   syncRecent()
   refreshProgress()
   G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
@@ -575,13 +592,15 @@ local function doReset()
   G.recipeVersion = G.recipeVersion + 1
   G.drag, G.dropTarget, G.hoverKey, G.lastClick = nil, nil, nil, { t = -1 }
   G.layoutDirty = true
-  G.scroll = 0
+  G.scroll, G.scrollTarget, G.search = 0, 0, ""
+  G.rings, G.floaters, G.shake, Petals.list = {}, {}, 0, {}
   G.toast = { text = t("toast_reset"), t = 0 }
-  markDirty()
+  G.saveTimer, G.saveError = nil, nil
 end
 
 local function pressButton(key)
   if key == "clear" then
+    Game.settleMerges()
     for _, it in ipairs(G.items) do Petals.burst(it.x, it.y, 4, nil, 120) end
     G.items, G.merges = {}, {}
     G.toast = { text = t("toast_cleared"), t = 0 }
@@ -596,17 +615,13 @@ local function pressButton(key)
     Sound.play("pick")
     markDirty()
   elseif key == "reset" then
-    if G.resetUntil > G.time then
-      G.resetUntil = 0
-      doReset()
-      Sound.play("bloom", 0.7)
-    else
-      G.resetUntil = G.time + 3
-      Sound.play("pick", 0.8)
-    end
+    Game.cancelDrag()
+    G.dialog = { kind = "reset", selected = 1 }
   elseif key == "mode" then
     Game.setHard(not G.garden.hard)
     Sound.play("bloom", G.garden.hard and 0.8 or 1.1)
+  elseif key == "help" then
+    Game.openHelp()
   end
 end
 
@@ -614,16 +629,25 @@ end
 
 -- Loads the normal or hard-mode garden (`hard` nil = whichever was played last).
 function Game.init(brain, hard)
-  if hard == nil then hard = Save.readHard() end
+  if hard == nil then
+    local err
+    hard, err = Save.readHard()
+    assert(not err, t("save_load_failed", { detail = tostring(err) }))
+  end
+  local settings, settingsErr, settingsRecovered = Settings.read()
+  assert(settings, t("save_load_failed", { detail = tostring(settingsErr) }))
   G = {
-    brain = brain, time = 0, items = {}, merges = {}, banners = {},
+    brain = brain, settings = settings, time = 0, items = {}, merges = {}, banners = {},
     widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
     genCache = {}, usesCache = {}, recipeVersion = 0, windowVersion = 0,
     rings = {}, floaters = {}, flash = {}, shake = 0,
     search = "", scroll = 0, scrollTarget = 0, layoutDirty = true, cells = {}, contentH = 0,
-    resetUntil = 0, saveTimer = nil, hoverTime = 0, hoverKey = nil, lastClick = { t = -1 },
+    saveTimer = nil, hoverTime = 0, hoverKey = nil, lastClick = { t = -1 },
   }
-  local saved = Save.read(brain, hard)
+  Petals.reducedMotion = settings.reducedMotion
+  local saved, err, recovered = Save.read(brain, hard)
+  assert(not err, t("save_load_failed", { detail = tostring(err) }))
+  if recovered or settingsRecovered then G.saveNotice = t("save_recovered"); print(G.saveNotice) end
   if saved then
     G.garden = saved
     local list, known = {}, {}
@@ -652,7 +676,9 @@ function Game.init(brain, hard)
       saved.recent = nil
     end
     Sound.muted = saved.muted
-    for _, it in ipairs(saved.items) do newItem(it.id, it.x, it.y, false) end
+    for _, it in ipairs(saved.items) do
+      if known[it.id] then clampItem(newItem(it.id, it.x, it.y, false)) end
+    end
   else
     G.garden = freshGarden(hard)
   end
@@ -670,8 +696,10 @@ end
 function Game.setHard(hard)
   hard = hard and true or false
   if (G.garden.hard or false) == hard then return end
-  Game.save()
-  Save.writeHard(hard)
+  Game.cancelDrag()
+  if not Game.save() then return false end
+  local ok, err = Save.writeHard(hard)
+  if not ok then saveFailed(err); return false end
   local keep = { iconCache = G.iconCache, atlas = G.atlas, widthCache = G.widthCache,
     truncCache = G.truncCache, kinCache = G.kinCache, time = G.time }
   local muted = Sound.muted
@@ -679,9 +707,11 @@ function Game.setHard(hard)
   for k, v in pairs(keep) do G[k] = v end
   Sound.muted, G.garden.muted = muted, muted
   G.toast = { text = hard and t("toast_hard_on", { n = config.hard.window }) or t("toast_hard_off"), t = 0 }
+  return true
 end
 
 function Game.state() return G end
+function Game.buttons() return buttons() end
 
 function Game.usable(id) return usable(id) end
 
@@ -699,9 +729,92 @@ function Game.progressText()
 end
 
 function Game.save()
-  G.garden.items = G.items
-  Save.write(G.garden, G.brain)
-  G.saveTimer = nil
+  if not G or not G.garden then return true end
+  Game.settleMerges()
+  local items = {}
+  for _, it in ipairs(G.items) do
+    local copy = { id = it.id, x = it.tx or it.x, y = it.ty or it.y, w = it.w, h = it.h }
+    clampItem(copy)
+    items[#items + 1] = copy
+  end
+  G.garden.items = items
+  local ok, err = Save.write(G.garden, G.brain)
+  if ok then ok, err = Settings.write(G.settings) end
+  if not ok then
+    saveFailed(err)
+    G.saveTimer = 5
+    return false
+  end
+  G.saveTimer, G.saveError, G.saveNotice = nil, nil, nil
+  return true
+end
+
+function Game.settleMerges()
+  while #G.merges > 0 do finishMerge(table.remove(G.merges)) end
+end
+
+function Game.cancelDrag()
+  if not G then return end
+  local d = G.drag
+  if not d then return end
+  if d.fromVault then removeItem(d.item) else
+    d.item.x, d.item.y = d.sx - d.ox, d.sy - d.oy
+    clampItem(d.item)
+  end
+  G.drag, G.dropTarget, G.dropBlocked = nil, nil, false
+end
+
+function Game.openHelp(welcome)
+  Game.cancelDrag()
+  G.hoverKey = nil
+  G.dialog = { kind = welcome and "welcome" or "help", selected = 1 }
+end
+
+function Game.dialogSpec()
+  if G.dialog.kind == "reset" then
+    return { title = t("reset_title"), body = t("reset_body", {
+      mode = G.garden.hard and t("btn_mode_hard") or t("btn_mode_normal"),
+      n = #G.garden.discovered, quests = G.garden.questsDone,
+    }), buttons = {
+      { key = "close", label = t("btn_cancel") },
+      { key = "confirm_reset", label = t("btn_reset_garden"), danger = true },
+    } }
+  end
+  return { title = t(G.dialog.kind == "welcome" and "welcome_title" or "help_title"),
+    body = t("help_body", { n = config.hard.window }), buttons = {
+      { key = "close", label = t(G.dialog.kind == "welcome" and "btn_start" or "btn_resume") },
+      { key = "motion", label = t(G.settings.reducedMotion and "motion_reduced" or "motion_full") },
+      { key = "mute", label = t(Sound.muted and "btn_unmute" or "btn_mute") },
+      { key = "fullscreen", label = t("btn_fullscreen") },
+    } }
+end
+
+local function activateDialog(index)
+  local b = Game.dialogSpec().buttons[index]
+  if b.key == "close" then
+    if G.dialog.kind ~= "reset" then G.settings.helpSeen = true; markDirty() end
+    G.dialog = nil
+  elseif b.key == "confirm_reset" then
+    G.dialog = nil
+    doReset()
+  elseif b.key == "motion" then
+    G.settings.reducedMotion = not G.settings.reducedMotion
+    Petals.reducedMotion = G.settings.reducedMotion
+    G.rings, G.floaters, G.shake, Petals.list = {}, {}, 0, {}
+    markDirty()
+  elseif b.key == "fullscreen" then
+    local ok, err = love.window.setFullscreen(not love.window.getFullscreen(), "desktop")
+    if not ok then
+      G.toast = { text = t("fullscreen_failed"), t = 0 }
+      print(t("save_error_detail", { detail = tostring(err) }))
+    end
+  else
+    pressButton(b.key)
+  end
+end
+
+function Game.focus(focused)
+  if not focused then Game.cancelDrag(); Game.save() end
 end
 
 -- Programmatic combine (used by self-test / screenshot mode).
@@ -789,7 +902,7 @@ function Game.update(dt)
   if G.layoutDirty or G.layoutW ~= W or G.layoutH ~= H then relayout() end
 
   G.scrollTarget = clamp(G.scrollTarget, 0, maxScroll())
-  G.scroll = lerp(G.scroll, G.scrollTarget, 1 - math.exp(-18 * dt))
+  G.scroll = G.settings.reducedMotion and G.scrollTarget or lerp(G.scroll, G.scrollTarget, 1 - math.exp(-18 * dt))
 
   if not G.garden.quest and G.questBlocked ~= G.recipeVersion + G.windowVersion
       and #G.garden.discovered < G.brain.count then
@@ -802,7 +915,7 @@ function Game.update(dt)
     local nx, ny = mx - G.drag.ox, my - G.drag.oy
     local vx = (nx - it.x) / math.max(dt, 1e-3)
     it.x, it.y = nx, ny
-    it.rot = lerp(it.rot, clamp(vx * 0.00012, -0.25, 0.25), 1 - math.exp(-12 * dt))
+    it.rot = G.settings.reducedMotion and 0 or lerp(it.rot, clamp(vx * 0.00012, -0.25, 0.25), 1 - math.exp(-12 * dt))
     if math.abs(mx - G.drag.sx) + math.abs(my - G.drag.sy) > 4 then G.drag.moved = true end
     G.dropTarget = (mx < cw) and dropTarget(it) or nil
     G.dropBlocked = G.dropTarget ~= nil and not (usable(it.id) and usable(G.dropTarget.id))
@@ -815,7 +928,7 @@ function Game.update(dt)
       it.rot = lerp(it.rot, 0, 1 - math.exp(-10 * dt))
     end
     if it.tx then
-      local k = 1 - math.exp(-12 * dt)
+      local k = G.settings.reducedMotion and 1 or 1 - math.exp(-12 * dt)
       it.x, it.y = lerp(it.x, it.tx, k), lerp(it.y, it.ty, k)
       if math.abs(it.x - it.tx) + math.abs(it.y - it.ty) < 0.5 then it.tx, it.ty = nil, nil end
     end
@@ -823,7 +936,7 @@ function Game.update(dt)
 
   for i = #G.merges, 1, -1 do
     local m = G.merges[i]
-    m.t = m.t + dt
+    m.t = G.settings.reducedMotion and MERGE_TIME or m.t + dt
     local k = easeOutCubic(math.min(1, m.t / MERGE_TIME))
     m.a.x, m.a.y = lerp(m.ax, m.mx, k), lerp(m.ay, m.my, k)
     m.b.x, m.b.y = lerp(m.bx, m.mx, k), lerp(m.by, m.my, k)
@@ -865,7 +978,7 @@ function Game.update(dt)
 
   -- Tooltip hover tracking
   local key
-  if not G.drag then
+  if not G.drag and not G.dialog then
     local it = itemAt(mx, my)
     if it then
       key = it
@@ -890,6 +1003,13 @@ end
 -- Input -----------------------------------------------------------------------------------
 
 function Game.mousepressed(mx, my, button)
+  if G.dialog then
+    if button == 1 then
+      local index = Dialog.hit(Game.dialogSpec(), mx, my)
+      if index then activateDialog(index) end
+    end
+    return
+  end
   local _, _, cw = layoutMetrics()
   if button == 1 then
     for _, b in ipairs(buttons()) do
@@ -986,6 +1106,7 @@ function Game.mousereleased(mx, my, button)
 end
 
 function Game.wheelmoved(_, dy)
+  if G.dialog then return end
   local mx = love.mouse.getPosition()
   local _, _, cw = layoutMetrics()
   if mx >= cw then
@@ -993,15 +1114,37 @@ function Game.wheelmoved(_, dy)
   end
 end
 
-function Game.textinput(text)
-  if love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl") then return end
-  G.search = G.search .. text
+local function appendSearch(text)
+  text = text:gsub("[%c]", "")
+  local length = utf8.len(text)
+  if not length then G.toast = { text = t("search_invalid"), t = 0 }; return end
+  local combined = G.search .. text
+  local cut = utf8.offset(combined, 97)
+  G.search = cut and combined:sub(1, cut - 1) or combined
   G.layoutDirty, G.scrollTarget = true, 0
 end
 
-function Game.keypressed(key)
+function Game.textinput(text)
+  if G.dialog or love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl") then return end
+  appendSearch(text)
+end
+
+function Game.keypressed(key, isrepeat)
+  if G.dialog then
+    if key == "escape" then activateDialog(1)
+    elseif key == "tab" or key == "right" or key == "down" or key == "left" or key == "up" then
+      local back = key == "left" or key == "up" or (key == "tab" and love.keyboard.isDown("lshift", "rshift"))
+      local count = #Game.dialogSpec().buttons
+      G.dialog.selected = (G.dialog.selected - 1 + (back and -1 or 1)) % count + 1
+    elseif (key == "return" or key == "kpenter" or key == "space") and not isrepeat then
+      activateDialog(G.dialog.selected)
+    end
+    return
+  end
   local cmd = love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl")
-  if key == "backspace" then
+  if key == "f1" then
+    Game.openHelp()
+  elseif key == "backspace" then
     if cmd then
       G.search = ""
     else
@@ -1010,14 +1153,13 @@ function Game.keypressed(key)
     end
     G.layoutDirty = true
   elseif key == "escape" then
+    Game.cancelDrag()
     G.search = ""
     G.layoutDirty = true
   elseif (key == "return" or key == "kpenter") and G.search ~= "" then
     Game.plantTopMatch()
   elseif key == "v" and cmd then
-    local clip = love.system.getClipboardText() or ""
-    G.search = G.search .. clip:gsub("[\r\n\t]", "")
-    G.layoutDirty = true
+    appendSearch(love.system.getClipboardText() or "")
   end
 end
 
@@ -1040,7 +1182,7 @@ local function drawChip(id, cx, cy, opts)
   local tier = tierOf(id)
   local gem = tier > 1 and GEM_W or 0
   if gem > 0 then
-    local spin = tier >= #config.rarity and G.time * 1.5 or 0
+    local spin = tier >= #config.rarity and animationTime() * 1.5 or 0
     drawGem(tier, w / 2 - lift - PAD - 4, -lift, spin)
   end
   theme.color(opts.textColor or theme.ink)
@@ -1089,7 +1231,7 @@ local function drawBackground(W, H, cw)
   lg.setPointSize(3 * lg.getDPIScale())
   lg.points(G.dots)
 
-  local tm = G.time
+  local tm = animationTime()
   -- Stems for the corner bloom
   theme.color(theme.green)
   lg.setLineWidth(14)
@@ -1168,7 +1310,7 @@ local function drawQuest()
     return
   end
 
-  Flower.draw(Flower.styleFor(G.brain, q.target), g.x + 38, g.y + 52, 22, G.time * 0.5, 2.5)
+  Flower.draw(Flower.styleFor(G.brain, q.target), g.x + 38, g.y + 52, 22, animationTime() * 0.5, 2.5)
   lg.setFont(small)
   theme.color(theme.ink, 0.7)
   lg.print(q.done and t("quest_goal_done") or t("quest_goal"), g.x + 72, g.y + 22)
@@ -1224,9 +1366,9 @@ local function drawItems()
     if it ~= dragItem then
       local s = it.shrink or 1
       local age = G.time - it.born
-      if age < POP_TIME then s = s * easeOutBack(clamp(age / POP_TIME, 0, 1)) end
+      if age < POP_TIME and not G.settings.reducedMotion then s = s * easeOutBack(clamp(age / POP_TIME, 0, 1)) end
       local isTarget = G.dropTarget == it and not G.dropBlocked
-      if isTarget then s = s * (1.04 + 0.03 * math.sin(G.time * 16)) end
+      if isTarget then s = s * (1.04 + 0.03 * math.sin(animationTime() * 16)) end
       drawChip(it.id, it.x, it.y, {
         w = it.w, scale = s, rot = it.rot,
         fill = isTarget and theme.yellow or theme.white,
@@ -1278,17 +1420,21 @@ local function drawSidebar()
 
   local s = sg.search
   theme.card(s.x, s.y, s.w, s.h, theme.white, { shadow = 4, radius = 10 })
-  Flower.draw(decoStyles[4], s.x + 22, s.y + s.h / 2, 11, G.time * 0.6, 1.5)
+  Flower.draw(decoStyles[4], s.x + 22, s.y + s.h / 2, 11, animationTime() * 0.6, 1.5)
   lg.setFont(theme.fonts.chip)
   local textY = math.floor(s.y + (s.h - theme.fonts.chip:getHeight()) / 2)
   if G.search == "" then
     theme.color(theme.ink, 0.4)
     lg.print(t("search_placeholder"), s.x + 42, textY)
   else
+    local visible = G.search
+    while theme.fonts.chip:getWidth(visible) > s.w - 60 do
+      visible = visible:sub(utf8.offset(visible, 2) or #visible + 1)
+    end
     theme.color(theme.ink)
-    lg.print(G.search, s.x + 42, textY)
-    if (G.time * 2) % 2 < 1.2 then
-      local cx = s.x + 42 + theme.fonts.chip:getWidth(G.search) + 2
+    lg.print(visible, s.x + 42, textY)
+    if (animationTime() * 2) % 2 < 1.2 then
+      local cx = s.x + 42 + theme.fonts.chip:getWidth(visible) + 2
       lg.rectangle("fill", cx, textY + 3, 3, theme.fonts.chip:getHeight() - 6)
     end
     if #G.cells > 0 then
@@ -1324,7 +1470,7 @@ local function drawSidebar()
       local hovered = hoverCell == c
       -- Re-growing a known bloom makes its vault chip blink yellow.
       local flash = G.flash[c.id] and (G.time - G.flash[c.id]) or math.huge
-      local blink = flash < 0.9 and (flash * 6) % 2 < 1.2
+      local blink = flash < 0.9 and (G.settings.reducedMotion or (flash * 6) % 2 < 1.2)
       drawChip(c.id, sg.innerX + c.x + c.w / 2, y + CHIP_H / 2, {
         w = c.w, lift = (hovered or blink) and 2 or 0,
         fill = blink and theme.yellow or (hovered and theme.cream or theme.white),
@@ -1361,7 +1507,7 @@ local function drawHint(cw, H)
   local y = H / 2 - h / 2 - 10
   lg.push()
   lg.translate(x + w / 2, y + h / 2)
-  lg.rotate(-0.015 + math.sin(G.time * 1.3) * 0.006)
+  lg.rotate(-0.015 + math.sin(animationTime() * 1.3) * 0.006)
   theme.card(-w / 2, -h / 2, w, h, theme.cream, { shadow = 6, radius = 18 })
   theme.color(theme.ink)
   lg.printf(text, -w / 2 + 20, -h / 2 + 20, w - 40, "center")
@@ -1395,6 +1541,7 @@ local function drawControls(cw, H)
 end
 
 local function bannerSlide(b)
+  if G.settings.reducedMotion then return 1 end
   local inT, outT = 0.35, 0.3
   if b.t < inT then return easeOutBack(b.t / inT) end
   if b.t > BANNER_TIME - outT then return 1 - easeOutCubic((b.t - (BANNER_TIME - outT)) / outT) end
@@ -1408,10 +1555,11 @@ local function drawCelebration(b, cw, label, labelFill, title, sub)
   local y = lerp(-h - 20, 140, k)
   lg.push()
   lg.translate(cw / 2, y + h / 2)
-  lg.rotate(0.025 + math.sin(b.t * 5) * 0.01)
+  local bt = G.settings.reducedMotion and 0 or b.t
+  lg.rotate(0.025 + math.sin(bt * 5) * 0.01)
   theme.card(-w / 2, -h / 2, w, h, theme.yellow, { shadow = 8, radius = 20, border = 4 })
   for i = 0, 1 do
-    Flower.draw(decoStyles[3 + i], (i == 0 and -1 or 1) * (w / 2 - 6), -h / 2 + 8, 26, b.t * (i == 0 and 2 or -2), 2.5)
+    Flower.draw(decoStyles[3 + i], (i == 0 and -1 or 1) * (w / 2 - 6), -h / 2 + 8, 26, bt * (i == 0 and 2 or -2), 2.5)
   end
   local lw = theme.fonts.sticker:getWidth(label) + 18
   lg.push()
@@ -1461,7 +1609,8 @@ local function drawBanner(cw)
   lg.rotate(-0.02)
   theme.card(-w / 2, -h / 2, w, h, theme.white, { shadow = 8, radius = 20, border = 4 })
   local style = Flower.styleFor(G.brain, b.id)
-  Flower.draw(style, -w / 2 + 70, 0, 48 * (0.9 + 0.1 * math.sin(b.t * 6)), b.t * 1.2, 3)
+  local bt = G.settings.reducedMotion and 0 or b.t
+  Flower.draw(style, -w / 2 + 70, 0, 48 * (0.9 + 0.1 * math.sin(bt * 6)), bt * 1.2, 3)
   local label = t("banner_new_" .. config.rarity[tier].key)
   local lw = theme.fonts.sticker:getWidth(label) + 18
   local fill = tier == 1 and theme.pink or tierColor(tier)
@@ -1473,14 +1622,15 @@ local function drawBanner(cw)
   lg.setFont(theme.fonts.sticker)
   lg.print(label, -lw / 2 + 9, -9)
   lg.pop()
-  theme.shadowText(name, theme.fonts.banner, -w / 2 + 130, -h / 2 + 26, theme.ink, 0)
+  theme.shadowText(fitText(theme.fonts.banner, name, w - 150), theme.fonts.banner, -w / 2 + 130, -h / 2 + 26, theme.ink, 0)
   lg.setFont(theme.fonts.body)
   theme.color(theme.ink, 0.7)
-  lg.print(from, -w / 2 + 132, -h / 2 + 80)
+  lg.print(fitText(theme.fonts.body, from, w - 152), -w / 2 + 132, -h / 2 + 80)
   lg.pop()
 end
 
 local function drawRings()
+  if G.settings.reducedMotion then return end
   for _, r in ipairs(G.rings) do
     if r.t > 0 then
       local k = easeOutCubic(clamp(r.t / RING_TIME, 0, 1))
@@ -1498,7 +1648,7 @@ local function drawFloaters()
   for _, f in ipairs(G.floaters) do
     local k = f.t / FLOAT_TIME
     local w = theme.fonts.sticker:getWidth(f.text) + 14
-    local y = f.y - easeOutCubic(k) * 26
+    local y = f.y - (G.settings.reducedMotion and 0 or easeOutCubic(k) * 26)
     local a = 1 - k * k
     theme.color(theme.ink, a)
     lg.rectangle("fill", f.x - w / 2, y - 10, w, 20, 10, 10)
@@ -1508,17 +1658,16 @@ local function drawFloaters()
 end
 
 local function drawToast(cw, H)
-  if not G.toast then return end
-  local a = math.min(1, (2 - G.toast.t) * 3)
+  local text = G.saveError or G.saveNotice or (G.toast and G.toast.text)
+  if not text then return end
   lg.setFont(theme.fonts.button)
-  local w = theme.fonts.button:getWidth(G.toast.text) + 36
-  local x, y = (cw - w) / 2, H - 130
-  lg.push()
-  lg.translate(0, (1 - math.min(1, G.toast.t * 6)) * 20)
-  theme.card(x, y, w, 40, theme.ink, { shadow = 0, radius = 20 })
-  theme.color(theme.yellow, a)
-  lg.print(G.toast.text, x + 18, y + (40 - theme.fonts.button:getHeight()) / 2)
-  lg.pop()
+  local w = math.min(cw - 56, theme.fonts.button:getWidth(text) + 36)
+  local _, lines = theme.fonts.button:getWrap(text, w - 36)
+  local h = #lines * theme.fonts.button:getHeight() + 24
+  local x, y = (cw - w) / 2, H - 130 - h
+  theme.card(x, y, w, h, theme.ink, { shadow = 0, radius = 12 })
+  theme.color(G.saveError and theme.white or theme.yellow)
+  lg.printf(text, x + 18, y + 12, w - 36, "center")
 end
 
 local function drawProgress()
@@ -1599,18 +1748,19 @@ local function drawTooltip(W, H)
   local w = math.max(theme.fonts.heading:getWidth(name) + 70 + rw, small:getWidth(line1),
     small:getWidth(statLine), small:getWidth(line2)) + 28
   w = math.min(w, 440)
+  local _, wrap1 = small:getWrap(line1, w - 28)
+  local _, wrapStats = small:getWrap(statLine, w - 28)
   local _, wrap2 = small:getWrap(line2, w - 28)
-  local lh = small:getHeight() + 4
-  local h = 52 + lh * 2 + #wrap2 * small:getHeight() + 14
+  local h = 60 + (#wrap1 + #wrapStats + #wrap2) * small:getHeight() + 14
   local mx, my = love.mouse.getPosition()
   local x = clamp(mx + 18, 8, W - w - 14)
   local y = clamp(my + 22, 8, H - h - 14)
-  if x < mx and y < my then y = my - h - 14 end
+  if x < mx and y < my then y = math.max(8, my - h - 14) end
   theme.card(x, y, w, h, theme.cream, { shadow = 5, radius = 12 })
-  Flower.draw(Flower.styleFor(G.brain, id), x + 30, y + 28, 17, G.time * 0.5, 2)
+  Flower.draw(Flower.styleFor(G.brain, id), x + 30, y + 28, 17, animationTime() * 0.5, 2)
   lg.setFont(theme.fonts.heading)
   theme.color(theme.ink)
-  lg.print(name, x + 54, y + 12)
+  lg.print(fitText(theme.fonts.heading, name, w - rw - 78), x + 54, y + 12)
   local fill = tierColor(st.tier)
   local rx = math.min(x + 54 + theme.fonts.heading:getWidth(name) + 10, x + w - rw - 10)
   theme.card(rx, y + 17, rw, 20, fill, { shadow = 2, radius = 5, border = 2 })
@@ -1619,16 +1769,17 @@ local function drawTooltip(W, H)
   lg.print(rarity, rx + 7, y + 19)
   lg.setFont(small)
   theme.color(theme.ink)
-  lg.print(line1, x + 14, y + 52)
+  lg.printf(line1, x + 14, y + 52, w - 28)
   theme.color(theme.ink, 0.8)
-  lg.print(statLine, x + 14, y + 52 + lh)
+  local statsY = y + 56 + #wrap1 * small:getHeight()
+  lg.printf(statLine, x + 14, statsY, w - 28)
   theme.color(theme.ink, 0.65)
-  lg.printf(line2, x + 14, y + 52 + lh * 2, w - 28, "left")
+  lg.printf(line2, x + 14, statsY + 4 + #wrapStats * small:getHeight(), w - 28, "left")
 end
 
 -- Deterministic screen shake for the garden layer (the vault stays steady).
 local function shakeOffset()
-  if G.shake <= 0 then return 0, 0 end
+  if G.shake <= 0 or G.settings.reducedMotion then return 0, 0 end
   local n = love.math.noise
   return (n(G.time * 37, 1.3) - 0.5) * 2 * G.shake, (n(2.7, G.time * 37) - 0.5) * 2 * G.shake
 end
@@ -1643,7 +1794,6 @@ function Game.draw()
   drawHeader()
   drawHint(cw, H)
   lg.pop()
-  drawButtons()
   drawQuest()
   drawControls(cw, H)
   drawSidebar()
@@ -1658,6 +1808,8 @@ function Game.draw()
   drawToast(cw, H)
   drawProgress()
   drawTooltip(W, H)
+  drawButtons()
+  if G.dialog then Dialog.draw(Game.dialogSpec(), G.dialog.selected) end
 end
 
 return Game
