@@ -233,7 +233,16 @@ Serve over HTTP(S), not `file://`. It uses love.js compatibility mode, so cross-
 isolation headers are not required. Click **LET'S GROW** to load the runtime. A desktop
 browser with WebAssembly/WebGL, keyboard and mouse is recommended; mobile is not a
 supported release target. Initial memory is 512 MiB and the download is roughly 25 MB.
-The browser runtime is LOVE 11.4; the native runtime used here is LOVE 11.5.
+The browser runtime is LOVE 11.5, matching the native runtime used here. npm's newest
+`love.js` release (11.4.1) predates LOVE 11.5, so `package.json` pins
+[Davidobot/love.js](https://github.com/Davidobot/love.js) master at a reviewed commit; its
+compiler is identical to 11.4.1 and only the prebuilt runtime differs. Because npm skips
+integrity checks for git dependencies, the build verifies the runtime's SHA-256 and refuses
+any other runtime. [2dengine/love.js](https://github.com/2dengine/love.js) is a
+more actively maintained 11.5 player. It is not used because it replaces the standard
+Emscripten loader with hand-maintained glue and stores saves in a different IndexedDB
+location (existing browser saves would not carry over). It also continues with an empty
+save folder if storage fails to load, and it caches packages without versioning.
 
 Browser saves are separate from desktop saves and scoped to the site's origin. The wrapper
 syncs to IndexedDB every two seconds and when the page is hidden, with a visible status and

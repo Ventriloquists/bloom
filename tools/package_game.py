@@ -16,6 +16,8 @@ REQUIRED = {
     "data/meta.lua", "data/family.bin", "data/freq.bin", "data/hub.bin",
     "data/style.bin", "data/recipes.txt", "credits.txt",
 }
+# Davidobot/love.js c4f04e18 compatibility runtime (LOVE 11.5).
+LOVEJS_WASM_SHA256 = "8e955d3ca1db20c2c3509313c0093cf81826fc391f509194f85562ac57c601fa"
 
 
 def archive_files(destination, files):
@@ -78,6 +80,12 @@ def build_web(love_file, destination):
     compiler = ROOT / "node_modules/love.js/index.js"
     if not compiler.is_file():
         raise RuntimeError("Browser compiler missing. Run npm ci first.")
+    # The npm release stops at 11.4; package.json pins Davidobot/love.js master for 11.5.
+    # npm skips integrity checks for git dependencies, so verify the reviewed runtime here.
+    runtime_wasm = hashlib.sha256((compiler.parent / "src/compat/love.wasm").read_bytes()).hexdigest()
+    if runtime_wasm != LOVEJS_WASM_SHA256:
+        raise RuntimeError("Browser runtime is not the pinned LOVE 11.5 build. Run npm ci; "
+                           "if love.js was upgraded on purpose, review it and update LOVEJS_WASM_SHA256.")
     output = destination.parent / "web"
     subprocess.run([
         "node", str(compiler), "-c", "-m", str(512 * 1024 * 1024),
