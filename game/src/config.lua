@@ -65,6 +65,10 @@ return {
     },
   },
 
+  -- Below the reference window size the whole UI is drawn smaller (in `scale_step` steps,
+  -- never below `min_scale`), so small windows keep the full desktop layout.
+  ui = { ref_width = 1280, ref_height = 800, min_scale = 0.6, scale_step = 0.05 },
+
   fonts = {
     display = "assets/fonts/ArchivoBlack-Regular.ttf",
     body    = "assets/fonts/SpaceMono-Bold.ttf",

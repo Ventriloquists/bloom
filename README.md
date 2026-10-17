@@ -20,7 +20,8 @@ First launch opens a short guide. **HELP / F1** reopens it, with sound, fullscre
 rotation, flashing, and sliding discovery banners without changing crafting rules.
 Menu buttons support **Tab / Shift+Tab / arrows**, then **Enter / Space**. **Escape** cancels
 a drag without discarding the original bloom, clears search, or dismisses a dialog.
-The main toolbar wraps at smaller window sizes (minimum 960 x 600).
+The main toolbar wraps at smaller window sizes (minimum 960 x 600). Below 1280 x 800 the whole
+UI is drawn smaller (down to 60%, see `config.ui`) so small windows keep the full layout.
 
 **CLEAR** removes only loose blooms; discoveries and recipes stay in the vault. **RESET**
 opens a cancel-first confirmation showing which garden and how much progress will be reset.
@@ -38,8 +39,10 @@ replace the active garden.
 
 ### Quests
 
-The quest card (top right of the garden, or under the title in narrow windows) names a randomly
-chosen bloom to grow.
+The quest card (top right of the garden; in narrow windows it may overlap the title rather than
+take more of the garden) names a randomly chosen bloom to grow. Its corner **–** button
+minimizes it to a single row (target and warmth); click the minimized card to expand it again.
+The choice is remembered.
 
 - **Fair targets:** a hidden random walk of crosses from your current garden proposes candidates,
   preferring common/uncommon base words (no inflections) of 4+ letters. The candidate's own
@@ -280,7 +283,8 @@ python3 -m unittest tools.test_package_game -v
 
 The release regressions additionally cover modal input isolation, safe reset/cancel,
 settings persistence, failed writes/retries, corrupted-save recovery, pending merges, bounded
-search, drag cancellation, and toolbar/help layout at 960 x 600 and 1360 x 840. They render
+search, drag cancellation, UI scaling, quest card placement and minimizing, and toolbar/help
+layout at 960 x 600 and 1360 x 840. They render
 `release-*.png` screenshots to the test save directory for visual inspection.
 The browser candidate was also manually verified for drag-and-drop crafting, IndexedDB
 sync, reload followed by planting a restored discovery, and a visible storage-failure/retry

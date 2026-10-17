@@ -97,6 +97,7 @@ return {
   quest_skip          = "SKIP",
   quest_next          = "NEXT QUEST",
   quest_none          = "No quest is reachable right now. New crosses may open one up.",
+  quest_none_short    = "No quest reachable yet",
   quest_banner_label  = "QUEST #{n}",
   quest_banner_title  = "QUEST COMPLETE!",
   quest_banner_sub    = "You grew {name} in {n} new crosses (par {par}).",
@@ -232,4 +233,7 @@ return {
   test_save_pending_merge = "saving finishes an in-flight cross without losing its result",
   test_toolbar_fits   = "all toolbar controls fit the supported window size",
   test_help_fits      = "first-play guide fits the supported window size",
+  test_ui_scale       = "the UI scales down only below the reference window size",
+  test_quest_top      = "the quest card stays in the top band of the garden",
+  test_quest_minimize = "the quest card minimizes, remembers it, and expands again",
 }

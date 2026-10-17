@@ -86,10 +86,16 @@ local function drawGem(tier, x, y, spin)
   lg.pop()
 end
 
+-- All layout is in UI units: window points divided by theme.scale.
 local function layoutMetrics()
-  local W, H = lg.getDimensions()
+  local W, H = theme.size()
   local sw = clamp(math.floor(W * 0.3), 330, 460)
   return W, H, W - sw, sw
+end
+
+local function mousePos()
+  local x, y = love.mouse.getPosition()
+  return x / theme.scale, y / theme.scale
 end
 
 local function markDirty() G.saveTimer = 0.4 end
@@ -109,7 +115,7 @@ local function icon(id)
   local entry = G.iconCache[id]
   if entry then return entry[1], entry[2] end
   local atlas = G.atlas
-  local dpi = lg.getDPIScale()
+  local dpi = lg.getDPIScale() * theme.scale
   if not atlas then
     atlas = { pages = {}, used = ATLAS_COLS * ATLAS_COLS,
       stamp = lg.newCanvas(ICON_SIZE, ICON_SIZE, { dpiscale = dpi, msaa = 4 }) }
@@ -262,17 +268,21 @@ local function clampItem(item)
   item.y = clamp(item.y, item.h / 2 + 8, buttons()[1].y - item.h / 2 - 12)
 end
 
--- The quest card sits top-right in the garden, or below the header when the window is narrow.
-local QUEST_W, QUEST_H, QUEST_H_EMPTY = 330, 168, 72
+-- The quest card sits top-right in the garden; on narrow gardens it overlaps the title rather
+-- than pushing further into the canvas. Minimized, it shrinks to a single row.
+local QUEST_W, QUEST_H, QUEST_H_EMPTY, QUEST_H_MIN, QUEST_TOGGLE = 330, 168, 72, 60, 26
 
 local function questGeometry()
   local _, _, cw = layoutMetrics()
   local q = G.garden.quest
-  local x, y = cw - QUEST_W - 30, 26
-  if x < 60 + theme.fonts.hero:getWidth(t("title")) then x, y = 34, 140 end
-  local h = q and QUEST_H or QUEST_H_EMPTY
-  local geo = { x = x, y = y, w = QUEST_W, h = h }
-  if q then
+  local min = G.settings.questMin
+  local x, y = math.max(34, cw - QUEST_W - 30), 26
+  local h = min and QUEST_H_MIN or (q and QUEST_H or QUEST_H_EMPTY)
+  local geo = { x = x, y = y, w = QUEST_W, h = h, min = min }
+  -- Minimized, the toggle is centred on the row below the sticker.
+  local ty = min and y + h / 2 + 4 - QUEST_TOGGLE / 2 or y + 10
+  geo.toggle = { x = x + QUEST_W - QUEST_TOGGLE - 12, y = ty, w = QUEST_TOGGLE, h = QUEST_TOGGLE }
+  if q and not min then
     local label = q.done and t("quest_next") or t("quest_skip")
     local bw = theme.fonts.sticker:getWidth(label) + 22
     geo.button = { x = x + QUEST_W - bw - 14, y = y + h - 38, w = bw, h = 26, label = label, done = q.done }
@@ -522,6 +532,12 @@ local function pressQuestButton()
     G.toast = { text = t("toast_no_quest"), t = 0 }
     Sound.play("poof", 0.8)
   end
+end
+
+local function toggleQuestCard()
+  G.settings.questMin = not G.settings.questMin
+  Sound.play("pick", G.settings.questMin and 0.9 or 1.1)
+  markDirty()
 end
 
 local function finishMerge(m)
@@ -858,7 +874,17 @@ end
 function Game.rollQuest() return rollQuest() end
 function Game.questCard() return questGeometry() end
 
+-- A new UI scale means new fonts and icon density, so measured and rendered caches go.
+local function syncScale()
+  if not theme.rescale() then return false end
+  G.widthCache, G.truncCache, G.iconCache, G.atlas, G.sgCache = {}, {}, {}, nil, nil
+  for _, it in ipairs(G.items) do it.w = chipWidth(it.id) end
+  G.layoutDirty, G.dots = true, nil
+  return true
+end
+
 function Game.resize()
+  syncScale()
   G.layoutDirty = true
   G.dots = nil
   for _, it in ipairs(G.items) do clampItem(it) end
@@ -898,6 +924,9 @@ end
 
 function Game.update(dt)
   G.time = G.time + dt
+  if syncScale() then
+    for _, it in ipairs(G.items) do clampItem(it) end
+  end
   local W, H, cw = layoutMetrics()
   if G.layoutDirty or G.layoutW ~= W or G.layoutH ~= H then relayout() end
 
@@ -909,7 +938,7 @@ function Game.update(dt)
     rollQuest()
   end
 
-  local mx, my = love.mouse.getPosition()
+  local mx, my = mousePos()
   if G.drag then
     local it = G.drag.item
     local nx, ny = mx - G.drag.ox, my - G.drag.oy
@@ -1003,6 +1032,7 @@ end
 -- Input -----------------------------------------------------------------------------------
 
 function Game.mousepressed(mx, my, button)
+  mx, my = mx / theme.scale, my / theme.scale
   if G.dialog then
     if button == 1 then
       local index = Dialog.hit(Game.dialogSpec(), mx, my)
@@ -1018,10 +1048,19 @@ function Game.mousepressed(mx, my, button)
         return
       end
     end
-    local qb = questGeometry().button
-    if qb and within(mx, my, qb.x, qb.y, qb.w, qb.h) and not itemAt(mx, my) then
-      pressQuestButton()
-      return
+    local card = questRect()
+    if card and not itemAt(mx, my) then
+      -- Minimized, the whole card expands it; expanded, only its corner toggle minimizes it.
+      local tg = card.min and card or card.toggle
+      if within(mx, my, tg.x, tg.y, tg.w, tg.h) then
+        toggleQuestCard()
+        return
+      end
+      local qb = card.button
+      if qb and within(mx, my, qb.x, qb.y, qb.w, qb.h) then
+        pressQuestButton()
+        return
+      end
     end
     if mx >= cw then
       local sg = sidebarGeometry()
@@ -1073,6 +1112,7 @@ end
 
 function Game.mousereleased(mx, my, button)
   if button ~= 1 or not G.drag then return end
+  mx, my = mx / theme.scale, my / theme.scale
   local _, _, cw = layoutMetrics()
   local d = G.drag
   G.drag = nil
@@ -1107,7 +1147,7 @@ end
 
 function Game.wheelmoved(_, dy)
   if G.dialog then return end
-  local mx = love.mouse.getPosition()
+  local mx = mousePos()
   local _, _, cw = layoutMetrics()
   if mx >= cw then
     G.scrollTarget = clamp(G.scrollTarget - dy * 60, 0, maxScroll())
@@ -1228,7 +1268,7 @@ local function drawBackground(W, H, cw)
     end
   end
   theme.color(theme.dot)
-  lg.setPointSize(3 * lg.getDPIScale())
+  lg.setPointSize(3 * lg.getDPIScale() * theme.scale)
   lg.points(G.dots)
 
   local tm = animationTime()
@@ -1261,7 +1301,7 @@ local function drawHeader()
 end
 
 local function drawButtons()
-  local mx, my = love.mouse.getPosition()
+  local mx, my = mousePos()
   for _, b in ipairs(buttons()) do
     local hover = within(mx, my, b.x, b.y, b.w, b.h)
     local down = hover and love.mouse.isDown(1)
@@ -1294,6 +1334,30 @@ local function drawSticker(label, fill, cx, cy, rot)
   lg.pop()
 end
 
+-- Corner button: a minus when expanded, a plus when minimized (where the whole card is the target).
+local function drawQuestToggle(g)
+  local b = g.toggle
+  local area = g.min and g or b
+  local mx, my = mousePos()
+  local hover = within(mx, my, area.x, area.y, area.w, area.h)
+  local off = (hover and love.mouse.isDown(1)) and 2 or (hover and -1 or 0)
+  theme.card(b.x + off, b.y + off, b.w, b.h, hover and theme.yellow or theme.white,
+    { shadow = math.max(0, 3 - off), radius = 7, border = 2 })
+  theme.color(theme.ink)
+  lg.setLineWidth(3)
+  local cx, cy = b.x + off + b.w / 2, b.y + off + b.h / 2
+  lg.line(cx - 6, cy, cx + 6, cy)
+  if g.min then lg.line(cx, cy - 6, cx, cy + 6) end
+end
+
+local function drawWarmthChip(label, fill, x, y)
+  local lw = theme.fonts.sticker:getWidth(label) + 14
+  theme.card(x, y, lw, 22, fill, { shadow = 2, radius = 5, border = 2 })
+  theme.color(theme.onColor(fill))
+  lg.setFont(theme.fonts.sticker)
+  lg.print(label, x + 7, y + 3)
+end
+
 local function drawQuest()
   local q = G.garden.quest
   if not q and not G.questBlocked then return end
@@ -1303,20 +1367,19 @@ local function drawQuest()
   local label = (q and q.done) and t("quest_complete_label") or t("quest_label", { n = G.garden.questsDone + 1 })
   drawSticker(label, (q and q.done) and theme.pink or theme.violet,
     g.x + 26 + theme.fonts.sticker:getWidth(label) / 2, g.y + 2, -0.05)
+  drawQuestToggle(g)
+  local rowY = g.toggle.y + g.toggle.h / 2 -- vertical centre of the minimized row
   if not q then
     lg.setFont(small)
     theme.color(theme.ink, 0.8)
-    lg.printf(t("quest_none"), g.x + 16, g.y + 24, g.w - 32, "left")
+    if g.min then
+      local text = fitText(small, t("quest_none_short"), g.toggle.x - g.x - 24)
+      lg.print(text, g.x + 16, math.floor(rowY - small:getHeight() / 2))
+    else
+      lg.printf(t("quest_none"), g.x + 16, g.y + 24, g.toggle.x - g.x - 24, "left")
+    end
     return
   end
-
-  Flower.draw(Flower.styleFor(G.brain, q.target), g.x + 38, g.y + 52, 22, animationTime() * 0.5, 2.5)
-  lg.setFont(small)
-  theme.color(theme.ink, 0.7)
-  lg.print(q.done and t("quest_goal_done") or t("quest_goal"), g.x + 72, g.y + 22)
-  lg.setFont(theme.fonts.heading)
-  theme.color(theme.ink)
-  lg.print(fitText(theme.fonts.heading, G.brain:name(q.target), g.w - 88), g.x + 72, g.y + 36)
 
   local s = q.done and 1 or (G.questBest and G.questBest.s or 0)
   local frac, level = Quest.warmth(s)
@@ -1324,16 +1387,35 @@ local function drawQuest()
   local fill = theme[def.color] or theme.pink
   local wl = t("warmth_" .. def.key)
   local lw = theme.fonts.sticker:getWidth(wl) + 14
+  G.questFrac = lerp(G.questFrac or frac, frac, 0.12)
+  local style = Flower.styleFor(G.brain, q.target)
+  local heading = theme.fonts.heading
+
+  if g.min then
+    Flower.draw(style, g.x + 30, rowY, 14, animationTime() * 0.5, 2)
+    local chipX = g.toggle.x - 10 - lw
+    drawWarmthChip(wl, fill, chipX, rowY - 11)
+    lg.setFont(heading)
+    theme.color(theme.ink)
+    lg.print(fitText(heading, G.brain:name(q.target), chipX - g.x - 62), g.x + 52,
+      math.floor(rowY - heading:getHeight() / 2))
+    return
+  end
+
+  Flower.draw(style, g.x + 38, g.y + 52, 22, animationTime() * 0.5, 2.5)
+  lg.setFont(small)
+  theme.color(theme.ink, 0.7)
+  lg.print(q.done and t("quest_goal_done") or t("quest_goal"), g.x + 72, g.y + 22)
+  lg.setFont(heading)
+  theme.color(theme.ink)
+  lg.print(fitText(heading, G.brain:name(q.target), g.w - 88), g.x + 72, g.y + 36)
+
   local bx, by = g.x + 16, g.y + 82
   local bw = g.w - 32 - lw - 8
   theme.card(bx, by, bw, 16, theme.white, { shadow = 0, radius = 8, border = 2 })
-  G.questFrac = lerp(G.questFrac or frac, frac, 0.12)
   theme.color(fill)
   lg.rectangle("fill", bx + 2, by + 2, math.max(0, (bw - 4) * G.questFrac), 12, 6, 6)
-  theme.card(bx + bw + 8, by - 3, lw, 22, fill, { shadow = 2, radius = 5, border = 2 })
-  theme.color(theme.onColor(fill))
-  lg.setFont(theme.fonts.sticker)
-  lg.print(wl, bx + bw + 15, by)
+  drawWarmthChip(wl, fill, bx + bw + 8, by - 3)
 
   lg.setFont(small)
   theme.color(theme.ink, 0.8)
@@ -1350,7 +1432,7 @@ local function drawQuest()
   end
 
   local b = g.button
-  local mx, my = love.mouse.getPosition()
+  local mx, my = mousePos()
   local hover = within(mx, my, b.x, b.y, b.w, b.h)
   local off = (hover and love.mouse.isDown(1)) and 2 or (hover and -1 or 0)
   theme.card(b.x + off, b.y + off, b.w, b.h, b.done and theme.yellow or theme.white,
@@ -1461,8 +1543,9 @@ local function drawSidebar()
   end
 
   -- Extra headroom above the grid so the first row's NEW stickers are not clipped.
-  lg.setScissor(sg.x + 5, sg.gridY - 14, sg.w - 5, sg.gridH + 20)
-  local mx, my = love.mouse.getPosition()
+  local us = theme.scale -- scissor rectangles are in window points, not UI units
+  lg.setScissor((sg.x + 5) * us, (sg.gridY - 14) * us, (sg.w - 5) * us, (sg.gridH + 20) * us)
+  local mx, my = mousePos()
   local hoverCell = (not G.drag) and cellAt(mx, my)
   for _, c in ipairs(G.cells) do
     local y = sg.gridY + c.y - G.scroll
@@ -1752,7 +1835,7 @@ local function drawTooltip(W, H)
   local _, wrapStats = small:getWrap(statLine, w - 28)
   local _, wrap2 = small:getWrap(line2, w - 28)
   local h = 60 + (#wrap1 + #wrapStats + #wrap2) * small:getHeight() + 14
-  local mx, my = love.mouse.getPosition()
+  local mx, my = mousePos()
   local x = clamp(mx + 18, 8, W - w - 14)
   local y = clamp(my + 22, 8, H - h - 14)
   if x < mx and y < my then y = math.max(8, my - h - 14) end
@@ -1787,6 +1870,8 @@ end
 function Game.draw()
   local W, H, cw = layoutMetrics()
   local sx, sy = shakeOffset()
+  lg.push()
+  lg.scale(theme.scale)
   lg.setLineJoin("bevel")
   lg.push()
   lg.translate(sx, sy)
@@ -1810,6 +1895,7 @@ function Game.draw()
   drawTooltip(W, H)
   drawButtons()
   if G.dialog then Dialog.draw(Game.dialogSpec(), G.dialog.selected) end
+  lg.pop()
 end
 
 return Game

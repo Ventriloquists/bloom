@@ -2,7 +2,7 @@ local theme = require("src.theme")
 local Dialog = {}
 
 function Dialog.layout(spec)
-  local W, H = love.graphics.getDimensions()
+  local W, H = theme.size()
   local w = math.min(660, W - 48)
   local _, lines = theme.fonts.body:getWrap(spec.body, w - 56)
   local bodyH = #lines * theme.fonts.body:getHeight()
@@ -27,7 +27,7 @@ function Dialog.draw(spec, selected)
   local lg = love.graphics
   local g = Dialog.layout(spec)
   theme.color(theme.ink, 0.72)
-  lg.rectangle("fill", 0, 0, lg.getDimensions())
+  lg.rectangle("fill", 0, 0, theme.size())
   theme.card(g.x, g.y, g.w, g.h, theme.cream, { shadow = 8 })
   theme.shadowText(spec.title, theme.fonts.heading, g.x + 28, g.y + 22, theme.pink, 1)
   lg.setFont(theme.fonts.body)

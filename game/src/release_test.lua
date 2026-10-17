@@ -5,12 +5,19 @@ local Storage = require("src.storage")
 local Settings = require("src.settings")
 local Dialog = require("src.dialog")
 local Petals = require("src.petals")
+local theme = require("src.theme")
 
 local Test = {}
 
+-- Clicks a point given in UI units (the game takes window coordinates).
+local function click(x, y)
+  Game.mousepressed(x * theme.scale, y * theme.scale, 1)
+  Game.mousereleased(x * theme.scale, y * theme.scale, 1)
+end
+
 local function press(key)
   for _, b in ipairs(Game.buttons()) do
-    if b.key == key then Game.mousepressed(b.x + 5, b.y + 5, 1); return end
+    if b.key == key then Game.mousepressed((b.x + 5) * theme.scale, (b.y + 5) * theme.scale, 1); return end
   end
   error("Missing toolbar button: " .. key)
 end
@@ -128,7 +135,10 @@ function Test.run(brain, check)
     assert(love.window.setMode(size[1], size[2], flags))
     Game.resize()
     Game.update(0.01)
-    local width, height = love.graphics.getDimensions()
+    local width, height = theme.size()
+    local small = size[1] < config.ui.ref_width or size[2] < config.ui.ref_height
+    check("test_ui_scale", small == (theme.scale < 1) and theme.scale >= config.ui.min_scale
+      and width >= size[1] and height >= size[2], theme.scale)
     local cw = width - math.max(330, math.min(460, math.floor(width * 0.3)))
     local fits = true
     for _, button in ipairs(Game.buttons()) do
@@ -140,6 +150,21 @@ function Test.run(brain, check)
     Game.spawn(1, 230, 400)
     Game.spawn(2, 400, 430)
     screenshot("release-" .. size[1] .. ".png")
+
+    -- The quest card stays in the top band of the garden (over the title if need be) and can
+    -- be minimized from its corner toggle and expanded again from anywhere on the card.
+    local card = Game.questCard()
+    check("test_quest_top", G.garden.quest and card.y < 40 and card.x >= 0 and card.x + card.w <= cw,
+      card.x .. "," .. card.y)
+    click(card.toggle.x + 4, card.toggle.y + 4)
+    local mini = Game.questCard()
+    assert(Game.save())
+    local saved = Settings.read().questMin
+    screenshot("release-quest-min-" .. size[1] .. ".png")
+    click(mini.x + 40, mini.y + mini.h - 8)
+    check("test_quest_minimize", mini.min and mini.h < card.h and not mini.button and saved
+      and not G.settings.questMin and not Game.questCard().min and Game.questCard().h == card.h, mini.h)
+
     Game.openHelp(true)
     local dialog = Dialog.layout(Game.dialogSpec())
     check("test_help_fits", dialog.y >= 12 and dialog.y + dialog.h <= height - 12, dialog.h)

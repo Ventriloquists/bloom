@@ -16,14 +16,41 @@ local theme = {
   border  = 3,
   shadow  = 5,
   radius  = 12,
+  scale   = 1,
 }
 
+-- UI scale for the current window: 1 at or above the reference size, smaller below it.
+local function fitScale()
+  local ui = config.ui
+  local w, h = love.graphics.getDimensions()
+  local s = math.min(1, w / ui.ref_width, h / ui.ref_height)
+  s = math.floor(s / ui.scale_step + 1e-6) * ui.scale_step
+  return math.max(ui.min_scale, s)
+end
+
+-- The window size in UI units (what all layout code works in).
+function theme.size()
+  local w, h = love.graphics.getDimensions()
+  return w / theme.scale, h / theme.scale
+end
+
+-- Picks the UI scale for the current window; returns true if it changed (fonts are rebuilt).
+function theme.rescale()
+  if fitScale() == theme.scale and theme.fonts then return false end
+  theme.load()
+  return true
+end
+
 function theme.load()
+  theme.scale = fitScale()
+  -- Glyphs are rasterized at the final on-screen density so scaled-down text stays crisp,
+  -- while metrics stay in UI units.
+  local dpi = love.graphics.getDPIScale() * theme.scale
   local function font(path, size)
     if love.filesystem.getInfo(path) then
-      return love.graphics.newFont(path, size)
+      return love.graphics.newFont(path, size, "normal", dpi)
     end
-    return love.graphics.newFont(size)
+    return love.graphics.newFont(size, "normal", dpi)
   end
   theme.fonts = {
     hero    = font(config.fonts.display, 54),
