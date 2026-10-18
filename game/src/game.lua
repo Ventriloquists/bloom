@@ -490,8 +490,12 @@ local function refreshQuestBest()
   local q = G.garden.quest
   G.questBest = nil
   if q then
-    local id, s = Quest.closest(G.brain, usableList(), q.target)
-    if id then G.questBest = { id = id, s = s } end
+    if q.done then
+      G.questBest = { id = q.target, s = 1 }
+    else
+      local id, s = Quest.closest(G.brain, usableList(), q.target, G.garden.anti)
+      if id then G.questBest = { id = id, s = s } end
+    end
   end
 end
 
@@ -511,18 +515,18 @@ local function rollQuest()
   return rolled ~= nil
 end
 
--- A new bloom either completes the quest or may bring the garden closer to its target.
+-- Completion is always the named target; guidance follows the active crafting direction.
 local function questDiscovered(id, item)
   local q = G.garden.quest
-  local s = G.brain:similarity(id, q.target)
+  local s = Quest.score(G.brain, id, q.target, G.garden.anti)
   if id == q.target then
     q.done = true
     G.garden.questsDone = G.garden.questsDone + 1
-    G.questBest = { id = id, s = s }
+    G.questBest = { id = id, s = 1 }
     table.insert(G.banners, { quest = id, n = G.garden.questsDone, crosses = q.crosses, par = q.par, t = 0 })
   elseif not G.questBest or s > G.questBest.s then
     G.questBest = { id = id, s = s }
-    addFloater(item.x, item.y + CHIP_H, t("float_warmer"))
+    addFloater(item.x, item.y + CHIP_H, t(G.garden.anti and "float_further" or "float_warmer"))
   end
 end
 
@@ -591,7 +595,7 @@ local function finishMerge(m)
     G.flash[result] = G.time
     addFloater(item.x, item.y - CHIP_H, t("float_known"))
   end
-  -- The window slid, so the closest usable bloom may have wilted.
+  -- The window slid, so the best guiding bloom may have wilted.
   if G.garden.hard and questActive() then refreshQuestBest() end
   markDirty()
 end
@@ -1401,7 +1405,7 @@ local function drawQuest()
   end
 
   local s = q.done and 1 or (G.questBest and G.questBest.s or 0)
-  local frac, level = Quest.warmth(s)
+  local frac, level = Quest.warmth(s, G.garden.anti)
   local def = config.quest.warmth[level]
   local fill = theme[def.color] or theme.pink
   local wl = t("warmth_" .. def.key)
@@ -1443,7 +1447,7 @@ local function drawQuest()
     line = t("quest_found", { n = q.crosses, par = q.par })
   else
     local closest = G.questBest and G.brain:name(G.questBest.id) or ""
-    line = fitText(small, t("quest_closest", { name = closest }), g.w - 32)
+    line = fitText(small, t(G.garden.anti and "quest_furthest" or "quest_closest", { name = closest }), g.w - 32)
   end
   lg.print(line, g.x + 16, g.y + 106)
   if not q.done then

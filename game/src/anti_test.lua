@@ -39,7 +39,76 @@ local function brute(brain, a, b, known)
   return best
 end
 
+local function testGuidance(brain, check)
+  local far, near, target = config.start_count + 1, config.start_count + 2, config.start_count + 3
+  local fixture = setmetatable({
+    similarity = function(_, id, goal)
+      if id == goal then return 1 end
+      if id == far then return -0.9 end
+      if id == near then return 0.95 end
+      return id == 2 and -0.2 or 0.4
+    end,
+    combine = function(_, a, b)
+      if a == 1 and b == 2 then return far end
+      if a == 1 and b == 1 then return near end
+      return target
+    end,
+  }, { __index = brain })
+  local ids = { 1, 2, near, far }
+  local normal = Quest.closest(fixture, ids, target)
+  local anti, score = Quest.closest(fixture, ids, target, true)
+  local cold = Quest.warmth(Quest.score(fixture, target, target, true), true)
+  local warm = Quest.warmth(score, true)
+  check("test_anti_guidance", normal == near and anti == far and cold == 0
+    and math.abs(warm - 0.95) < 1e-9 and Quest.warmth(0.5, true) == 0.5
+    and Quest.warmth(1, true) == 1 and Quest.warmth(-1, true) == 0
+    and Quest.warmth(2, true) == 1)
+
+  for _, hard in ipairs({ false, true }) do
+    assert(Save.erase(hard, true))
+    local G = Game.init(fixture, hard, true)
+    G.garden.quest = { target = target, par = 3, crosses = 0, done = false }
+    assert(Game.save())
+    G = Game.init(fixture, hard, true)
+    local initial = G.questBest.id == 2
+    Game.combineIds(1, 2)
+    local further = G.questBest.id == far and not G.garden.quest.done
+      and #G.floaters == 1 and G.floaters[1].text == t("float_further")
+    G.floaters = {}
+    Game.combineIds(1, 1)
+    check("test_anti_guidance_live", initial and further and G.questBest.id == far
+      and #G.floaters == 0 and not G.garden.quest.done)
+    assert(Game.save())
+    G = Game.init(fixture, hard, true)
+    check("test_anti_guidance_reload", G.questBest.id == far and math.abs(G.questBest.s - 0.95) < 1e-9)
+
+    if hard then
+      -- Fill the window with the best hint oldest, then evict it by replaying a cached cross.
+      G.garden.recent = { far, 1, 2 }
+      for id = target + 1, target + config.hard.window - 3 do
+        G.garden.known[id] = true
+        G.garden.discovered[#G.garden.discovered + 1] = id
+        G.garden.recent[#G.garden.recent + 1] = id
+      end
+      assert(Game.save())
+      G = Game.init(fixture, hard, true)
+      Game.combineIds(1, 1)
+      check("test_anti_guidance_window", not Game.usable(far) and G.garden.known[far]
+        and G.questBest.id == 2 and math.abs(G.questBest.s - 0.6) < 1e-9)
+    end
+    Game.combineIds(2, 2)
+    local done = G.garden.quest.done and G.garden.questsDone == 1 and G.questBest.id == target
+      and Quest.warmth(G.questBest.s, true) == 1
+    assert(Game.save())
+    G = Game.init(fixture, hard, true)
+    check("test_anti_guidance_reload", done and G.garden.quest.done and G.questBest.id == target
+      and Quest.warmth(G.questBest.s, true) == 1)
+    assert(Save.erase(hard, true))
+  end
+end
+
 function Test.run(brain, check)
+  testGuidance(brain, check)
   local exact, symmetric, excludes, rescue = true, true, true, true
   for i = 1, 16 do
     local a = i <= config.start_count and i or (i * 7919) % brain.count + 1

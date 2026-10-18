@@ -50,7 +50,8 @@ The choice is remembered.
   the quest began. The chain length is the quest's **par**.
 - **Warmth:** the bar shows how close your nearest bloom is to the target in embedding space
   (cold → cool → warm → hot → scorching), and the card names that closest bloom. A discovery
-  that beats it pops a "WARMER!" note.
+  that beats it pops a "WARMER!" note. In ANTI, the direction reverses: the furthest usable
+  bloom guides you, and greater distance means warmer.
 - Only new (untried) crosses count against par; replaying known recipes is free. Growing the
   target plays a fanfare banner and turns the card green. **NEXT QUEST** starts another.
   **SKIP** swaps in a different target (it keeps the current one if no other is reachable). A
@@ -94,8 +95,11 @@ or HARD, giving four independent gardens without changing any existing recipes o
 - **Keep exploring:** the last untried pair picks the furthest *undiscovered* bloom if any remain.
   Cached recipes never change, even when replayed for a quest or to revive a wilted bloom.
 - **Quests:** targets and their verified recipe chains use inversion, including last-pair
-  rescue and the sliding window in ANTI + HARD. Warmth still means similarity to the target,
-  not how close the next inverted cross will land.
+  rescue and the sliding window in ANTI + HARD. Guidance names the **furthest** usable bloom.
+  Warmth uses normalized cosine distance `(1 - similarity) / 2`: identical is cold,
+  orthogonal is halfway, opposite is scorching. A new distance record says **FURTHER! WARMER!**.
+  This is an inversion hint, not a guarantee of the next cross. Only growing the named target
+  completes the quest; completed cards stay fully warm, including after reloading.
 - **Mode cues:** the title and subtitle change to ANTI-BLOOMCRAFT, the ANTI button turns dark,
   and RESET names exactly which garden it will reset. Accessibility preferences remain shared.
 

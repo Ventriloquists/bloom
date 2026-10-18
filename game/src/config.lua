@@ -55,6 +55,7 @@ return {
     verify_tries = 6,
     -- Warmth = similarity of the closest discovered bloom to the target, rescaled from
     -- floor..ceiling to 0..1 (random words sit around 0.28, close kin around 0.85).
+    -- Anti uses normalized cosine distance (1 - similarity) / 2 directly instead.
     warmth_floor   = 0.30,
     warmth_ceiling = 0.85,
     -- Warmth levels (last level whose `min` is reached wins); `key` selects strings/ text.

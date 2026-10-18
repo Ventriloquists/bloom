@@ -139,20 +139,26 @@ function Quest.roll(brain, garden, avoid)
   return nil
 end
 
--- The discovered bloom most similar to `target`, and that similarity.
-function Quest.closest(brain, discovered, target)
+-- Anti guidance uses normalized cosine distance, so larger scores always mean warmer.
+function Quest.score(brain, id, target, anti)
+  local s = brain:similarity(id, target)
+  return anti and (1 - s) / 2 or s
+end
+
+-- The best guiding bloom: closest normally, furthest in Anti.
+function Quest.closest(brain, discovered, target, anti)
   local best, bestS = nil, -math.huge
   for _, id in ipairs(discovered) do
-    local s = brain:similarity(id, target)
+    local s = Quest.score(brain, id, target, anti)
     if s > bestS then best, bestS = id, s end
   end
   return best, bestS
 end
 
--- Similarity -> warmth fraction (0..1) and level index into config.quest.warmth.
-function Quest.warmth(s)
+-- Anti scores already span 0..1; normal similarity uses the calibrated warmth range.
+function Quest.warmth(s, anti)
   local q = config.quest
-  local frac = (s - q.warmth_floor) / (q.warmth_ceiling - q.warmth_floor)
+  local frac = anti and s or (s - q.warmth_floor) / (q.warmth_ceiling - q.warmth_floor)
   frac = math.max(0, math.min(1, frac))
   local level = 1
   for i, def in ipairs(q.warmth) do
