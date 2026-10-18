@@ -110,7 +110,8 @@ function Test.run(brain, check)
   assert(Save.erase())
   assert(love.filesystem.write(config.save_file, "V\t1\nD\tWater\nC\tWater\t200\t400\n"))
   local legacy = Save.read(brain)
-  check("test_save_legacy", legacy and legacy.discovered[1] == 1 and #legacy.items == 1)
+  check("test_save_legacy", legacy and legacy.discovered[1] == 1 and #legacy.items == 1
+    and legacy.items[1].ripe == 0 and legacy.nectar == 0 and legacy.speed == 0)
   assert(Game.save())
 
   Game.textinput(string.rep("x", 200))
@@ -129,6 +130,17 @@ function Test.run(brain, check)
   assert(Game.save())
   check("test_save_pending_merge", #G.merges == 0 and #G.items == before - 1
     and #Save.read(brain).items == #G.items)
+
+  -- Pollen drift unlocked with a large nectar count, so the layout checks and screenshots cover
+  -- the widest nectar panel and the quest card's hint button.
+  for w = config.start_count + 1, brain.count do
+    if #G.garden.discovered >= config.idle.unlock then break end
+    if not G.garden.known[w] then
+      G.garden.known[w] = true
+      table.insert(G.garden.discovered, w)
+    end
+  end
+  G.garden.idleAnnounced, G.garden.nectar = true, 99999
 
   local W, H, flags = love.window.getMode()
   for _, size in ipairs({ { 960, 600 }, { 1360, 840 } }) do
@@ -156,6 +168,13 @@ function Test.run(brain, check)
     local card = Game.questCard()
     check("test_quest_top", G.garden.quest and card.y < 40 and card.x >= 0 and card.x + card.w <= cw,
       card.x .. "," .. card.y)
+    -- The upgrade shop's rows fit the window, and its tab sits below the quest card.
+    G.settings.shopOpen, G.shopK = true, 1
+    local shop = Game.shop()
+    check("test_idle_fits", shop and shop.bottom <= height - 12 and shop.tab.y >= card.y + card.h + 8
+      and shop.tab.x >= card.x and card.hint and card.hint.x >= card.x + 140, shop and shop.bottom .. "/" .. height)
+    screenshot("release-shop-" .. size[1] .. ".png")
+    G.settings.shopOpen, G.shopK = false, 0
     click(card.toggle.x + 4, card.toggle.y + 4)
     local mini = Game.questCard()
     assert(Game.save())

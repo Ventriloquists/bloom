@@ -8,6 +8,7 @@ local Petals = require("src.petals")
 local Sound = require("src.sound")
 local Save = require("src.save")
 local Quest = require("src.quest")
+local Idle = require("src.idle")
 local Recent = require("src.recent")
 local Settings = require("src.settings")
 local Dialog = require("src.dialog")
@@ -165,7 +166,8 @@ end
 
 local function freshGarden(hard)
   local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time",
-    questsDone = 0, hard = hard or nil, recent = hard and {} or nil }
+    questsDone = 0, hard = hard or nil, recent = hard and {} or nil,
+    nectar = 0, speed = 0, spread = 0, yield = 0, chain = 0, shuffle = 0 }
   for id = 1, config.start_count do
     garden.discovered[#garden.discovered + 1] = id
     garden.known[id] = true
@@ -248,7 +250,8 @@ local function discover(id, a, b)
 end
 
 local function newItem(id, x, y, popIn)
-  local item = { id = id, x = x, y = y, w = chipWidth(id), h = CHIP_H, born = popIn and G.time or -10, rot = 0 }
+  local item = { id = id, x = x, y = y, w = chipWidth(id), h = CHIP_H, born = popIn and G.time or -10, rot = 0,
+    ripe = 0, drifts = 0 }
   table.insert(G.items, item)
   return item
 end
@@ -286,6 +289,14 @@ local function questGeometry()
     local label = q.done and t("quest_next") or t("quest_skip")
     local bw = theme.fonts.sticker:getWidth(label) + 22
     geo.button = { x = x + QUEST_W - bw - 14, y = y + h - 38, w = bw, h = 26, label = label, done = q.done }
+    -- Pollen drift's nectar buys a hint for an open quest.
+    if not q.done and not q.hint and Idle.unlocked(G.garden) then
+      local cost = config.idle.hint_cost
+      local hl = t("quest_hint_btn", { cost = cost })
+      local hw = theme.fonts.sticker:getWidth(hl) + 22
+      geo.hint = { x = geo.button.x - hw - 8, y = geo.button.y, w = hw, h = 26, label = hl,
+        afford = G.garden.nectar >= cost }
+    end
   end
   return geo
 end
@@ -296,14 +307,80 @@ local function questRect()
   return questGeometry()
 end
 
+-- Until pollen drift unlocks (normal mode), a note under the title says how far away it is.
+local IDLE_Y, IDLE_ROW = 128, 32
+
+local function idleGeometry()
+  if G.garden.hard or Idle.unlocked(G.garden) then return nil end
+  local text = t("idle_locked", { n = config.idle.unlock, found = #G.garden.discovered })
+  return { x = 34, y = IDLE_Y, w = theme.fonts.small:getWidth(text) + 52, h = IDLE_ROW, text = text, locked = true }
+end
+
+-- What an upgrade does at `level`, e.g. "19 s ripening" or "ON".
+local function upgradeValue(key, level)
+  if key == "speed" then return t("shop_value_speed", { v = string.format("%.0f", Idle.ripenTime(level)) }) end
+  if key == "spread" then return t("shop_value_spread", { v = Idle.neighbours(level) }) end
+  if key == "yield" then return t("shop_value_yield", { v = level }) end
+  return t(level > 0 and "shop_on" or "shop_off")
+end
+
+-- Nectar earned by pollen drift over the last minute.
+local function nectarPerMinute()
+  local n = 0
+  for i = #G.nectarLog, 1, -1 do
+    if G.time - G.nectarLog[i][1] > 60 then table.remove(G.nectarLog, i) else n = n + G.nectarLog[i][2] end
+  end
+  return n
+end
+
+-- The upgrade shop slides in over the vault once pollen drift is unlocked (normal mode). Its
+-- tab on the vault's edge always shows, with the nectar count, and opens or closes it. The
+-- shop holds the nectar counter, then one "seed packet" row per upgrade: a coloured card with
+-- an icon badge, name, level pips, effect, and a price sticker (the button) on the right.
+local TAB_W, TAB_H, TAB_Y = 58, 66, 214
+local SHOP_COUNTER_Y, SHOP_COUNTER_H, SHOP_ROW_H, SHOP_GAP = 60, 50, 52, 9
+
+-- Each upgrade's packet colour (a theme colour name).
+local UPGRADE_COLOR = { speed = "orange", spread = "sky", yield = "yellow", chain = "violet", shuffle = "green" }
+
+local function shopGeometry()
+  if not Idle.unlocked(G.garden) then return nil end
+  local W, H, cw, sw = layoutMetrics()
+  local k = G.shopK or 0
+  local x = cw + (1 - k) * (sw + 10)
+  local geo = { x = x, y = 0, w = sw, h = H, k = k, open = G.settings.shopOpen,
+    tab = { x = cw - TAB_W, y = TAB_Y, w = TAB_W + 4, h = TAB_H },
+    counter = { x = x + 22, y = SHOP_COUNTER_Y, w = sw - 44, h = SHOP_COUNTER_H }, rows = {} }
+  local y = SHOP_COUNTER_Y + SHOP_COUNTER_H + 14
+  local afford = false
+  for _, key in ipairs(Idle.upgrades) do
+    local level = G.garden[key]
+    local cost = Idle.cost(key, level)
+    local label = cost and t("shop_buy", { cost = cost }) or t("shop_max")
+    local bw = theme.fonts.sticker:getWidth(label) + 18
+    local row = { key = key, x = x + 22, y = y, w = sw - 44, h = SHOP_ROW_H, level = level, max = Idle.maxLevel(key),
+      color = theme[UPGRADE_COLOR[key]] }
+    row.button = { key = key, x = row.x + row.w - bw - 12, y = y + (SHOP_ROW_H - 24) / 2, w = bw, h = 24, label = label,
+      cost = cost, afford = cost ~= nil and G.garden.nectar >= cost }
+    afford = afford or row.button.afford
+    geo.rows[#geo.rows + 1] = row
+    y = y + SHOP_ROW_H + SHOP_GAP
+  end
+  geo.afford = afford
+  geo.bottom = y - SHOP_GAP
+  return geo
+end
+
 local function freeSpot(id)
   local _, H, cw = layoutMetrics()
   local w = chipWidth(id)
   local card = questRect()
+  local panel = idleGeometry()
+  local top = panel and panel.y + panel.h + CHIP_H / 2 + 18 or 170
   local best, bestD = nil, -1
   for _ = 1, 24 do
     local x = lerp(60 + w / 2, cw - 60 - w / 2, love.math.random())
-    local y = lerp(170, buttons()[1].y - CHIP_H / 2 - 12, love.math.random())
+    local y = lerp(top, buttons()[1].y - CHIP_H / 2 - 12, love.math.random())
     local d = math.huge
     for _, it in ipairs(G.items) do
       d = math.min(d, math.abs(it.x - x) / (it.w + w) * 2 + math.abs(it.y - y) / CHIP_H)
@@ -314,6 +391,34 @@ local function freeSpot(id)
     if d > bestD then best, bestD = { x, y }, d end
   end
   return best[1], best[2]
+end
+
+-- The nearest spot around (x, y) where a bloom grown by pollen drift overlaps no other chip,
+-- so a cluster keeps growing within pollen reach; failing that, the least crowded one.
+local function nearSpot(id, x, y)
+  local w = chipWidth(id)
+  local card = questRect()
+  local best, fewest = { x = x, y = y }, math.huge
+  for ring = 1, 3 do
+    for k = 0, 11 do
+      local a = (k + ring * 0.5) / 12 * math.pi * 2
+      local c = { x = x + math.cos(a) * (w / 2 + 44) * ring, y = y + math.sin(a) * (CHIP_H + 16) * ring,
+        w = w, h = CHIP_H }
+      clampItem(c)
+      local overlaps = 0
+      for _, it in ipairs(G.items) do
+        if math.abs(it.x - c.x) < (it.w + w) / 2 + 8 and math.abs(it.y - c.y) < CHIP_H + 8 then
+          overlaps = overlaps + 1
+        end
+      end
+      if card and within(c.x, c.y, card.x - w / 2 - 12, card.y - CHIP_H / 2 - 12, card.w + w + 24, card.h + CHIP_H + 24) then
+        overlaps = overlaps + 100
+      end
+      if overlaps == 0 then return c.x, c.y end
+      if overlaps < fewest then best, fewest = c, overlaps end
+    end
+  end
+  return best.x, best.y
 end
 
 -- Sidebar layout --------------------------------------------------------------------------
@@ -442,7 +547,9 @@ end
 local function tidy()
   local _, _, cw = layoutMetrics()
   local card = questRect()
-  local x, y = 40, card and math.max(160, card.y + card.h + 18) or 160
+  local panel = idleGeometry()
+  local top = panel and panel.y + panel.h + 12 or 160
+  local x, y = 40, card and math.max(top, card.y + card.h + 18) or top
   for _, it in ipairs(G.items) do
     if x + it.w > cw - 30 then x, y = 40, y + CHIP_H + 20 end
     it.tx, it.ty = x + it.w / 2, y + CHIP_H / 2
@@ -499,9 +606,10 @@ local function rollQuest()
   if rolled then
     G.garden.quest = { target = rolled.target, par = rolled.par, crosses = 0, done = false }
     G.questChain, G.questBlocked = rolled.chain, nil
+    G.garden.questChain = rolled.chain
     markDirty()
   elseif not questActive() then
-    G.garden.quest, G.questChain = nil, nil
+    G.garden.quest, G.questChain, G.garden.questChain = nil, nil, nil
     -- Retried once a new recipe has been tried (or, in hard mode, the window has slid).
     G.questBlocked = G.recipeVersion + G.windowVersion
   end
@@ -513,6 +621,7 @@ end
 local function questDiscovered(id, item)
   local q = G.garden.quest
   local s = G.brain:similarity(id, q.target)
+  if q.hint and q.hint[3] == id then q.hint = nil end
   if id == q.target then
     q.done = true
     G.garden.questsDone = G.garden.questsDone + 1
@@ -534,16 +643,23 @@ local function pressQuestButton()
   end
 end
 
+local function toggleShop()
+  G.settings.shopOpen = not G.settings.shopOpen
+  G.hoverKey = nil
+  Sound.play("pick", G.settings.shopOpen and 1.1 or 0.9)
+  markDirty()
+end
+
 local function toggleQuestCard()
   G.settings.questMin = not G.settings.questMin
   Sound.play("pick", G.settings.questMin and 0.9 or 1.1)
   markDirty()
 end
 
-local function finishMerge(m)
-  removeItem(m.a)
-  removeItem(m.b)
-  local ia, ib = m.a.id, m.b.id
+-- Crosses two blooms: a known recipe replays, an untried pair spends one combination. Only the
+-- player's own crosses (`drifted` false) count toward quest par. Returns the result and whether
+-- it is a new discovery.
+local function cross(ia, ib, drifted)
   local key = G.brain.key(ia, ib)
   local result = G.garden.recipes[key]
   if not result then
@@ -553,7 +669,7 @@ local function finishMerge(m)
     G.untried = G.untried - 1
     G.recipeVersion = G.recipeVersion + 1
     G.layoutDirty = true
-    if questActive() then G.garden.quest.crosses = G.garden.quest.crosses + 1 end
+    if questActive() and not drifted then G.garden.quest.crosses = G.garden.quest.crosses + 1 end
   end
   local isNew = discover(result, ia, ib)
   if G.garden.hard then
@@ -563,26 +679,40 @@ local function finishMerge(m)
     refreshProgress()
     G.layoutDirty = true
   end
+  return result, isNew
+end
+
+-- Fanfare for a new discovery at (x, y): petals, rings, banner, quest progress, milestones.
+local function celebrate(result, ia, ib, x, y, drifted)
+  local style = Flower.styleFor(G.brain, result)
+  local tier = tierOf(result)
+  local def, color = config.rarity[tier], tierColor(tier)
+  Petals.burst(x, y, def.petals,
+    { style.petal, style.inner, style.center, theme.yellow, theme.pink, color }, 420 + 50 * (tier - 1))
+  Sound.play("bloom", def.pitch)
+  addRing(x, y, color, 70 + 25 * tier)
+  if tier >= 3 then
+    addRing(x, y, style.petal, 120 + 40 * tier, 0.12)
+    G.shake = math.max(G.shake, 3 + 3 * (tier - 3))
+  end
+  table.insert(G.banners, { id = result, a = ia, b = ib, t = 0, tier = tier, drifted = drifted })
+  if questActive() then questDiscovered(result, { x = x, y = y }) end
+  if G.pendingMilestone then
+    table.insert(G.banners, { milestone = G.pendingMilestone, t = 0 })
+    G.pendingMilestone = nil
+  end
+end
+
+local function finishMerge(m)
+  removeItem(m.a)
+  removeItem(m.b)
+  local ia, ib = m.a.id, m.b.id
+  local result, isNew = cross(ia, ib, false)
   local item = newItem(result, m.mx, m.my, true)
   clampItem(item)
   local style = Flower.styleFor(G.brain, result)
   if isNew then
-    local tier = tierOf(result)
-    local def, color = config.rarity[tier], tierColor(tier)
-    Petals.burst(item.x, item.y, def.petals,
-      { style.petal, style.inner, style.center, theme.yellow, theme.pink, color }, 420 + 50 * (tier - 1))
-    Sound.play("bloom", def.pitch)
-    addRing(item.x, item.y, color, 70 + 25 * tier)
-    if tier >= 3 then
-      addRing(item.x, item.y, style.petal, 120 + 40 * tier, 0.12)
-      G.shake = math.max(G.shake, 3 + 3 * (tier - 3))
-    end
-    table.insert(G.banners, { id = result, a = ia, b = ib, t = 0, tier = tier })
-    if questActive() then questDiscovered(result, item) end
-    if G.pendingMilestone then
-      table.insert(G.banners, { milestone = G.pendingMilestone, t = 0 })
-      G.pendingMilestone = nil
-    end
+    celebrate(result, ia, ib, item.x, item.y, false)
   else
     Petals.burst(item.x, item.y, 16, { style.petal, style.inner }, 240)
     Sound.play("pop")
@@ -594,6 +724,144 @@ local function finishMerge(m)
   markDirty()
 end
 
+-- Pollen drift ----------------------------------------------------------------------------
+
+local function inGarden(item)
+  for _, it in ipairs(G.items) do
+    if it == item then return true end
+  end
+  return false
+end
+
+-- A chip can ripen and drift unless it is being dragged, merged or still has pollen in flight.
+local function driftFree(item)
+  return not item.merging and item.drifts == 0 and item ~= (G.drag and G.drag.item)
+end
+
+local function finishDrift(d)
+  d.a.drifts, d.b.drifts = d.a.drifts - 1, d.b.drifts - 1
+  G.driftKeys[d.key] = nil
+  -- A parent merged away or cleared mid-flight takes its pollen with it.
+  if not inGarden(d.a) or not inGarden(d.b) then return end
+  d.a.ripe, d.b.ripe = 0, 0
+  local ia, ib = d.a.id, d.b.id
+  local result, isNew = cross(ia, ib, true)
+  local mx, my = (d.a.x + d.b.x) / 2, (d.a.y + d.b.y) / 2
+  local nectar = (isNew and config.rarity[tierOf(result)].nectar or config.idle.nectar_known) + G.garden.yield
+  G.garden.nectar = G.garden.nectar + nectar
+  table.insert(G.nectarLog, { G.time, nectar })
+  addFloater(mx, my - CHIP_H, t("float_nectar", { n = nectar }))
+  if isNew then
+    local x, y = mx, my
+    if #G.items < config.idle.max_items then
+      x, y = nearSpot(result, mx, my)
+      -- Chain: drift-grown blooms are born ripe and can drift on straight away.
+      newItem(result, x, y, true).ripe = G.garden.chain > 0 and 1 or 0
+    end
+    celebrate(result, ia, ib, x, y, true)
+  else
+    local style = Flower.styleFor(G.brain, result)
+    Petals.burst(mx, my, 10, { style.petal, theme.yellow }, 180)
+    Sound.play("pop", 1.2)
+    G.flash[result] = G.time
+  end
+  markDirty()
+end
+
+-- Ripens chips, pairs ripe neighbours whose cross is untried, and lands drifts in flight.
+local function updateDrift(dt)
+  if not Idle.unlocked(G.garden) then return end
+  if not G.garden.idleAnnounced then
+    G.garden.idleAnnounced = true
+    table.insert(G.banners, { idle = true, t = 0 })
+    markDirty()
+  end
+  if G.dialog then return end
+  local rate = dt / Idle.ripenTime(G.garden.speed)
+  for _, it in ipairs(G.items) do
+    if driftFree(it) and it.ripe < 1 then it.ripe = math.min(1, it.ripe + rate) end
+  end
+  -- A ripe bloom sends pollen to as many ripe neighbours as its spread level allows, at once.
+  local limit = Idle.neighbours(G.garden.spread)
+  for _, a in ipairs(G.items) do
+    if a.ripe >= 1 and driftFree(a) then
+      for _, b in ipairs(Idle.partners(a, G.items, G.garden.recipes, G.brain.key, G.driftKeys, driftFree, limit)) do
+        local key = G.brain.key(a.id, b.id)
+        a.drifts, b.drifts, G.driftKeys[key] = a.drifts + 1, b.drifts + 1, true
+        table.insert(G.drifts, { a = a, b = b, key = key, t = 0, seed = love.math.random() * 10 })
+      end
+    end
+  end
+  for i = #G.drifts, 1, -1 do
+    local d = G.drifts[i]
+    d.t = G.settings.reducedMotion and config.idle.drift_time or d.t + dt
+    if d.t >= config.idle.drift_time then
+      table.remove(G.drifts, i)
+      finishDrift(d)
+    end
+  end
+  -- Shuffle: a garden stalled for a few seconds has its chips swap places.
+  if G.garden.shuffle > 0 and #G.drifts == 0 and Idle.stalled(G.items, G.garden.recipes, G.brain.key, driftFree) then
+    G.stallTime = (G.stallTime or 0) + dt
+    if G.stallTime >= config.idle.shuffle_delay then
+      G.stallTime = 0
+      for i, spot in ipairs(Idle.shuffle(G.items, love.math.random)) do
+        local it = G.items[i]
+        local target = { x = spot[1], y = spot[2], w = it.w, h = it.h }
+        clampItem(target)
+        it.tx, it.ty = target.x, target.y
+      end
+      addFloater(G.items[1].tx, G.items[1].ty - CHIP_H, t("float_shuffle"))
+      Sound.play("drop", 1.2)
+      markDirty()
+    end
+  else
+    G.stallTime = 0
+  end
+end
+
+-- Buys the next level of an upgrade (`Idle.upgrades`: "speed" or "spread") with nectar.
+local function buyUpgrade(key)
+  local cost = Idle.cost(key, G.garden[key])
+  if not cost then return false end
+  if G.garden.nectar < cost then
+    G.toast = { text = t("toast_need_nectar", { n = cost }), t = 0 }
+    Sound.play("poof", 0.8)
+    return false
+  end
+  G.garden.nectar = G.garden.nectar - cost
+  G.garden[key] = G.garden[key] + 1
+  G.toast = { text = t("toast_bought_" .. key, {
+    s = string.format("%.0f", Idle.ripenTime(G.garden.speed)), k = Idle.neighbours(G.garden.spread),
+    y = G.garden.yield }), t = 0 }
+  Sound.play("bloom", 1.25)
+  markDirty()
+  return true
+end
+
+-- A hint names the next cross of the quest's recipe chain; it stays until that cross is grown.
+local function buyHint()
+  local q = G.garden.quest
+  if not questActive() or q.hint then return false end
+  local cost = config.idle.hint_cost
+  if G.garden.nectar < cost then
+    G.toast = { text = t("toast_need_nectar", { n = cost }), t = 0 }
+    Sound.play("poof", 0.8)
+    return false
+  end
+  local step = Idle.hintStep(G.brain, G.garden, G.questChain)
+  if not step then
+    G.toast = { text = t("toast_hint_cold"), t = 0 }
+    Sound.play("poof", 0.8)
+    return false
+  end
+  G.garden.nectar = G.garden.nectar - cost
+  q.hint = { step[1], step[2], step[3] }
+  Sound.play("pick", 1.2)
+  markDirty()
+  return true
+end
+
 local function doReset()
   local hard = G.garden.hard
   local fresh = freshGarden(hard)
@@ -603,6 +871,7 @@ local function doReset()
   syncRecent()
   refreshProgress()
   G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
+  G.drifts, G.driftKeys, G.nectarLog = {}, {}, {}
   G.genCache, G.usesCache, G.flash, G.pendingMilestone = {}, {}, {}, nil
   G.questChain, G.questBest, G.questBlocked = nil, nil, nil
   G.recipeVersion = G.recipeVersion + 1
@@ -618,7 +887,7 @@ local function pressButton(key)
   if key == "clear" then
     Game.settleMerges()
     for _, it in ipairs(G.items) do Petals.burst(it.x, it.y, 4, nil, 120) end
-    G.items, G.merges = {}, {}
+    G.items, G.merges, G.drifts, G.driftKeys = {}, {}, {}, {}
     G.toast = { text = t("toast_cleared"), t = 0 }
     Sound.play("poof")
     markDirty()
@@ -654,6 +923,7 @@ function Game.init(brain, hard)
   assert(settings, t("save_load_failed", { detail = tostring(settingsErr) }))
   G = {
     brain = brain, settings = settings, time = 0, items = {}, merges = {}, banners = {},
+    drifts = {}, driftKeys = {}, nectarLog = {}, shopK = settings.shopOpen and 1 or 0,
     widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
     genCache = {}, usesCache = {}, recipeVersion = 0, windowVersion = 0,
     rings = {}, floaters = {}, flash = {}, shake = 0,
@@ -693,7 +963,11 @@ function Game.init(brain, hard)
     end
     Sound.muted = saved.muted
     for _, it in ipairs(saved.items) do
-      if known[it.id] then clampItem(newItem(it.id, it.x, it.y, false)) end
+      if known[it.id] then
+        local item = newItem(it.id, it.x, it.y, false)
+        item.ripe = it.ripe or 0
+        clampItem(item)
+      end
     end
   else
     G.garden = freshGarden(hard)
@@ -702,6 +976,8 @@ function Game.init(brain, hard)
   G.garden.questsDone = G.garden.questsDone or 0
   local q = G.garden.quest
   if q and G.garden.known[q.target] then q.done = true end
+  if q and q.hint and G.garden.known[q.hint[3]] then q.hint = nil end
+  G.questChain = q and G.garden.questChain or nil
   refreshQuestBest()
   refreshProgress()
   G.dots = nil
@@ -749,7 +1025,7 @@ function Game.save()
   Game.settleMerges()
   local items = {}
   for _, it in ipairs(G.items) do
-    local copy = { id = it.id, x = it.tx or it.x, y = it.ty or it.y, w = it.w, h = it.h }
+    local copy = { id = it.id, x = it.tx or it.x, y = it.ty or it.y, w = it.w, h = it.h, ripe = it.ripe }
     clampItem(copy)
     items[#items + 1] = copy
   end
@@ -797,7 +1073,7 @@ function Game.dialogSpec()
     } }
   end
   return { title = t(G.dialog.kind == "welcome" and "welcome_title" or "help_title"),
-    body = t("help_body", { n = config.hard.window }), buttons = {
+    body = t("help_body", { n = config.hard.window, idle = config.idle.unlock }), buttons = {
       { key = "close", label = t(G.dialog.kind == "welcome" and "btn_start" or "btn_resume") },
       { key = "motion", label = t(G.settings.reducedMotion and "motion_reduced" or "motion_full") },
       { key = "mute", label = t(Sound.muted and "btn_unmute" or "btn_mute") },
@@ -873,6 +1149,12 @@ end
 -- Quest hooks for the self-test: roll a new quest, and the quest card's geometry (with .button).
 function Game.rollQuest() return rollQuest() end
 function Game.questCard() return questGeometry() end
+
+-- Pollen drift hooks for the self-test: the nectar panel's geometry (with .buttons) and purchases.
+function Game.idlePanel() return idleGeometry() end
+function Game.shop() return shopGeometry() end
+function Game.buyUpgrade(key) return buyUpgrade(key) end
+function Game.buyHint() return buyHint() end
 
 -- A new UI scale means new fonts and icon density, so measured and rendered caches go.
 local function syncScale()
@@ -975,10 +1257,11 @@ function Game.update(dt)
       finishMerge(m)
     end
   end
+  updateDrift(dt)
 
   local b = G.banners[1]
   if b then
-    if (b.milestone or b.quest) and not b.started then
+    if (b.milestone or b.quest or b.idle) and not b.started then
       b.started = true
       Sound.play("fanfare", 1)
       local _, _, gw = layoutMetrics()
@@ -1005,13 +1288,19 @@ function Game.update(dt)
     if G.toast.t > 2 then G.toast = nil end
   end
 
+  -- The upgrade shop slides toward its open or closed position.
+  local shopTarget = (G.settings.shopOpen and Idle.unlocked(G.garden)) and 1 or 0
+  G.shopK = G.settings.reducedMotion and shopTarget or lerp(G.shopK, shopTarget, 1 - math.exp(-16 * dt))
+  if math.abs(G.shopK - shopTarget) < 0.002 then G.shopK = shopTarget end
+  local shopCovers = G.shopK > 0 and G.settings.shopOpen
+
   -- Tooltip hover tracking
   local key
   if not G.drag and not G.dialog then
     local it = itemAt(mx, my)
     if it then
       key = it
-    elseif mx >= cw then
+    elseif mx >= cw and not shopCovers then
       local c = cellAt(mx, my)
       if c then
         key = c.id
@@ -1041,7 +1330,20 @@ function Game.mousepressed(mx, my, button)
     return
   end
   local _, _, cw = layoutMetrics()
+  local shop = shopGeometry()
   if button == 1 then
+    -- The shop tab sits above garden chips; an open shop covers the vault.
+    if shop and within(mx, my, shop.tab.x, shop.tab.y, shop.tab.w, shop.tab.h) then
+      toggleShop()
+      return
+    end
+    if shop and shop.open and mx >= cw then
+      -- The whole packet buys, not only its price sticker.
+      for _, row in ipairs(shop.rows) do
+        if row.button.cost and within(mx, my, row.x, row.y, row.w, row.h) then buyUpgrade(row.key) end
+      end
+      return
+    end
     for _, b in ipairs(buttons()) do
       if within(mx, my, b.x, b.y, b.w, b.h) then
         pressButton(b.key)
@@ -1059,6 +1361,11 @@ function Game.mousepressed(mx, my, button)
       local qb = card.button
       if qb and within(mx, my, qb.x, qb.y, qb.w, qb.h) then
         pressQuestButton()
+        return
+      end
+      local hb = card.hint
+      if hb and within(mx, my, hb.x, hb.y, hb.w, hb.h) then
+        buyHint()
         return
       end
     end
@@ -1149,7 +1456,7 @@ function Game.wheelmoved(_, dy)
   if G.dialog then return end
   local mx = mousePos()
   local _, _, cw = layoutMetrics()
-  if mx >= cw then
+  if mx >= cw and not G.settings.shopOpen then
     G.scrollTarget = clamp(G.scrollTarget - dy * 60, 0, maxScroll())
   end
 end
@@ -1167,6 +1474,8 @@ end
 function Game.textinput(text)
   if G.dialog or love.keyboard.isDown("lgui", "rgui", "lctrl", "rctrl") then return end
   appendSearch(text)
+  -- Searching shows the vault, so typing closes the upgrade shop over it.
+  if G.search ~= "" and G.settings.shopOpen then toggleShop() end
 end
 
 function Game.keypressed(key, isrepeat)
@@ -1193,6 +1502,8 @@ function Game.keypressed(key, isrepeat)
     end
     G.layoutDirty = true
   elseif key == "escape" then
+    -- Escape first cancels a drag or clears the search; otherwise it closes the shop.
+    if not G.drag and G.search == "" and G.settings.shopOpen then toggleShop() end
     Game.cancelDrag()
     G.search = ""
     G.layoutDirty = true
@@ -1218,6 +1529,25 @@ local function drawChip(id, cx, cy, opts)
   theme.card(-w / 2 - lift, -h / 2 - lift, w, h, opts.fill or theme.white,
     { shadow = 4 + lift * 2, radius = h / 2, border = 2.5 })
   local x0 = -w / 2 - lift
+  if opts.ripe then
+    -- Pollen drift: a ring fills around the flower as it ripens and glows once ripe.
+    local cx, cy, r = x0 + PAD - 3 + ICON_SIZE / 2, -lift, ICON_SIZE / 2 + 1.5
+    lg.setLineWidth(3)
+    if opts.ripe >= 1 then
+      local pulse = 0.5 + 0.5 * math.sin(animationTime() * 5)
+      theme.color(theme.yellow, 0.35 + 0.25 * pulse)
+      lg.circle("fill", cx, cy, r + 1)
+      theme.color(theme.orange)
+      lg.circle("line", cx, cy, r)
+    else
+      theme.color(theme.ink, 0.1)
+      lg.circle("line", cx, cy, r)
+      if opts.ripe > 0 then
+        theme.color(theme.green)
+        lg.arc("line", "open", cx, cy, r, -math.pi / 2, -math.pi / 2 + opts.ripe * math.pi * 2)
+      end
+    end
+  end
   drawIcon(id, x0 + PAD - 3, -ICON_SIZE / 2 - lift)
   local tier = tierOf(id)
   local gem = tier > 1 and GEM_W or 0
@@ -1422,28 +1752,276 @@ local function drawQuest()
   local line
   if q.done then
     line = t("quest_found", { n = q.crosses, par = q.par })
+  elseif q.hint then
+    line = fitText(small, t("quest_hint", { a = G.brain:name(q.hint[1]), b = G.brain:name(q.hint[2]) }), g.w - 32)
   else
     local closest = G.questBest and G.brain:name(G.questBest.id) or ""
     line = fitText(small, t("quest_closest", { name = closest }), g.w - 32)
   end
+  if q.hint and not q.done then theme.color(theme.violet) end
   lg.print(line, g.x + 16, g.y + 106)
+  theme.color(theme.ink, 0.8)
   if not q.done then
-    lg.print(t("quest_crosses", { n = q.crosses, par = q.par }), g.x + 16, g.y + g.h - 32)
+    local room = (g.hint or g.button).x - g.x - 24
+    local crosses = t(g.hint and "quest_crosses_short" or "quest_crosses", { n = q.crosses, par = q.par })
+    lg.print(fitText(small, crosses, room), g.x + 16, g.y + g.h - 32)
   end
 
-  local b = g.button
+  local mx, my = mousePos()
+  for _, b in ipairs({ g.button, g.hint or false }) do
+    if b then
+      local live = b ~= g.hint or b.afford
+      local hover = live and within(mx, my, b.x, b.y, b.w, b.h)
+      local off = (hover and love.mouse.isDown(1)) and 2 or (hover and -1 or 0)
+      local fill = (b.done or (b == g.hint and b.afford)) and theme.yellow or theme.white
+      theme.card(b.x + off, b.y + off, b.w, b.h, fill, { shadow = math.max(0, 3 - off), radius = 7, border = 2 })
+      theme.color(theme.ink, live and 1 or 0.45)
+      lg.setFont(theme.fonts.sticker)
+      lg.print(b.label, math.floor(b.x + off + 11), math.floor(b.y + off + (b.h - theme.fonts.sticker:getHeight()) / 2))
+    end
+  end
+end
+
+-- A small honeycomb cell marks nectar.
+local function drawHoney(x, y, r)
+  local pts = {}
+  for i = 0, 5 do
+    local a = math.pi / 6 + i * math.pi / 3
+    pts[#pts + 1], pts[#pts + 2] = x + math.cos(a) * r, y + math.sin(a) * r
+  end
+  theme.color(theme.yellow)
+  lg.polygon("fill", pts)
+  theme.color(theme.ink)
+  lg.setLineWidth(2)
+  lg.polygon("line", pts)
+  theme.color(theme.orange)
+  lg.circle("fill", x, y, r * 0.35)
+end
+
+-- Upgrade icons for the shop's badges, drawn around (x, y) in `color`: a bolt (speed), a node
+-- with three branches (spread), a drop (yield), two links (chain), crossing arrows (shuffle).
+local function drawUpgradeIcon(key, x, y, color)
+  lg.push()
+  lg.translate(x, y)
+  theme.color(color)
+  lg.setLineWidth(2.5)
+  lg.setLineJoin("miter")
+  if key == "speed" then
+    lg.polygon("fill", 3, -10, -6, 2, 0, 2)
+    lg.polygon("fill", 0, -2, 6, -2, -3, 10)
+  elseif key == "spread" then
+    for i = 0, 2 do
+      local a = -math.pi / 2 + i * math.pi * 2 / 3
+      local ex, ey = math.cos(a) * 8, math.sin(a) * 8
+      lg.line(0, 0, ex, ey)
+      lg.circle("fill", ex, ey, 2.8)
+    end
+    lg.circle("fill", 0, 0, 3.4)
+  elseif key == "yield" then
+    lg.circle("fill", 0, 3, 6)
+    lg.polygon("fill", 0, -9, -5.6, 1.4, 5.6, 1.4)
+  elseif key == "chain" then
+    lg.rotate(-math.pi / 4)
+    lg.rectangle("line", -10, -3.5, 11, 7, 3.5, 3.5)
+    lg.rectangle("line", -1, -3.5, 11, 7, 3.5, 3.5)
+  else
+    lg.line(-8, -5, -3, -5, 3, 5, 7, 5)
+    lg.line(-8, 5, -3, 5, 3, -5, 7, -5)
+    lg.polygon("fill", 9, -5, 5, -8.5, 5, -1.5)
+    lg.polygon("fill", 9, 5, 5, 1.5, 5, 8.5)
+  end
+  lg.setLineJoin("bevel")
+  lg.pop()
+end
+
+local function drawIdlePanel()
+  local g = idleGeometry()
+  if not g then return end
+  local font = theme.fonts.small
+  theme.card(g.x, g.y, g.w, g.h, theme.cream, { shadow = 3, radius = 10, border = 2 })
+  drawHoney(g.x + 20, g.y + IDLE_ROW / 2, 9)
+  lg.setFont(font)
+  theme.color(theme.ink, 0.6)
+  lg.print(g.text, g.x + 38, math.floor(g.y + (IDLE_ROW - font:getHeight()) / 2))
+end
+
+-- 12345 -> "12.3k", so big counts fit the shop tab.
+local function shortNumber(n)
+  if n < 10000 then return tostring(n) end
+  -- Rounded down, so the tab never shows more nectar than there is.
+  local function tenths(v) return (string.format("%.1f", math.floor(v * 10) / 10):gsub("%.0$", "")) end
+  if n < 1e6 then return t("number_k", { n = tenths(n / 1000) }) end
+  return t("number_m", { n = tenths(n / 1e6) })
+end
+
+-- The shop tab: a honeycomb with the nectar count (closed) or a chevron (open). A dot says an
+-- upgrade is affordable.
+local function drawShopTab(s)
+  local b = s.tab
   local mx, my = mousePos()
   local hover = within(mx, my, b.x, b.y, b.w, b.h)
-  local off = (hover and love.mouse.isDown(1)) and 2 or (hover and -1 or 0)
-  theme.card(b.x + off, b.y + off, b.w, b.h, b.done and theme.yellow or theme.white,
-    { shadow = math.max(0, 3 - off), radius = 7, border = 2 })
-  theme.color(theme.ink)
-  lg.setFont(theme.fonts.sticker)
-  lg.print(b.label, math.floor(b.x + off + 11), math.floor(b.y + off + (b.h - theme.fonts.sticker:getHeight()) / 2))
+  local off = hover and -2 or 0
+  theme.card(b.x + off, b.y, b.w + 14, b.h, s.open and theme.cream or theme.yellow,
+    { shadow = 4, radius = 12, border = 2.5 })
+  local cx = b.x + off + TAB_W / 2
+  if s.open then
+    theme.color(theme.ink)
+    lg.setLineWidth(4)
+    lg.line(cx - 6, b.y + b.h / 2 - 11, cx + 5, b.y + b.h / 2, cx - 6, b.y + b.h / 2 + 11)
+  else
+    drawHoney(cx, b.y + 22, 13)
+    local label = shortNumber(G.garden.nectar)
+    lg.setFont(theme.fonts.sticker)
+    theme.color(theme.ink)
+    lg.print(label, math.floor(cx - theme.fonts.sticker:getWidth(label) / 2), b.y + b.h - 24)
+  end
+  if s.afford and not s.open then
+    local pulse = 1 + 0.15 * math.sin(animationTime() * 6)
+    theme.color(theme.ink)
+    lg.circle("fill", b.x + off + 6, b.y + 6, 8 * pulse)
+    theme.color(theme.pink)
+    lg.circle("fill", b.x + off + 6, b.y + 6, 6 * pulse)
+  end
+end
+
+local function drawShop()
+  local s = shopGeometry()
+  if not s then return end
+  if s.k > 0 then
+    theme.color(theme.cream)
+    lg.rectangle("fill", s.x, 0, s.w + 20, s.h)
+    theme.color(theme.ink)
+    lg.rectangle("fill", s.x, 0, 5, s.h)
+    theme.shadowText(t("shop_title"), theme.fonts.heading, s.x + 22, 20, theme.yellow, 3)
+
+    -- Nectar counter, idle-game style: the total big, the last minute's earnings below.
+    local c = s.counter
+    theme.card(c.x, c.y, c.w, c.h, theme.yellow, { shadow = 4, radius = 12 })
+    drawHoney(c.x + 26, c.y + c.h / 2, 14)
+    local amount = tostring(G.garden.nectar)
+    theme.shadowText(fitText(theme.fonts.heading, amount, c.w - 66), theme.fonts.heading, c.x + 48, c.y + 2, theme.white, 2)
+    local rate = nectarPerMinute()
+    lg.setFont(theme.fonts.small)
+    theme.color(theme.ink, 0.85)
+    lg.print(fitText(theme.fonts.small, t(rate > 0 and "shop_rate" or "shop_rate_none", { n = rate }), c.w - 62),
+      c.x + 49, c.y + c.h - 19)
+
+    local mx, my = mousePos()
+    local hovered
+    for i, row in ipairs(s.rows) do
+      local b = row.button
+      local live = b.cost ~= nil
+      local hover = s.open and within(mx, my, row.x, row.y, row.w, row.h)
+      if hover then hovered = row end
+      local off = (hover and live and b.afford) and (love.mouse.isDown(1) and 1 or -1) or 0
+      -- The packet: a pale wash of the upgrade's colour, its icon on a solid badge.
+      local col = row.color
+      local wash = { lerp(col[1], 1, 0.68), lerp(col[2], 1, 0.68), lerp(col[3], 1, 0.68), 1 }
+      local rx, ry = row.x + off, row.y + off
+      theme.card(rx, ry, row.w, row.h, wash, { shadow = math.max(0, 3 - off), radius = 10, border = 2.5 })
+      local bx, by = rx + 26, ry + row.h / 2
+      theme.color(col)
+      lg.circle("fill", bx, by, 16)
+      theme.color(theme.ink)
+      lg.setLineWidth(2.5)
+      lg.circle("line", bx, by, 16)
+      drawUpgradeIcon(row.key, bx, by, theme.onColor(col))
+      -- Name and level pips, then the effect now -> next.
+      lg.setFont(theme.fonts.button)
+      theme.color(theme.ink)
+      local name = t("shop_name_" .. row.key)
+      local tx = rx + 52
+      lg.print(name, tx, ry + 8)
+      local px = tx + theme.fonts.button:getWidth(name) + 10
+      for p = 1, row.max do
+        theme.color(p <= row.level and theme.orange or theme.cream)
+        lg.circle("fill", px + (p - 1) * 12, ry + 17, 4)
+        theme.color(theme.ink)
+        lg.setLineWidth(1.5)
+        lg.circle("line", px + (p - 1) * 12, ry + 17, 4)
+      end
+      local now = upgradeValue(row.key, row.level)
+      local effect = live and t("shop_effect", { now = now, next = upgradeValue(row.key, row.level + 1) }) or now
+      lg.setFont(theme.fonts.small)
+      theme.color(theme.ink, 0.8)
+      lg.print(fitText(theme.fonts.small, effect, b.x - tx - 10), tx, ry + row.h - 21)
+      -- Price sticker, tilted like a hand-priced packet: yellow when affordable, cream when
+      -- not, green MAX once bought out.
+      local fill = not live and theme.green or (b.afford and theme.yellow or theme.cream)
+      lg.push()
+      lg.translate(b.x + off + b.w / 2, b.y + off + b.h / 2)
+      lg.rotate(live and (i % 2 == 0 and -0.07 or 0.07) or 0)
+      theme.card(-b.w / 2, -b.h / 2, b.w, b.h, fill, { shadow = live and 2 or 0, radius = 6, border = 2 })
+      theme.color(theme.onColor(fill))
+      lg.setFont(theme.fonts.sticker)
+      lg.print(b.label, math.floor(-theme.fonts.sticker:getWidth(b.label) / 2), math.floor(-theme.fonts.sticker:getHeight() / 2))
+      lg.pop()
+      -- Packets you cannot afford yet fade back.
+      if live and not b.afford then
+        theme.color(theme.paper, 0.45)
+        lg.rectangle("fill", rx - 2, ry - 2, row.w + 4, row.h + 4, 10, 10)
+      end
+    end
+    -- Hovering a row explains the upgrade just below it.
+    if hovered then
+      local text, font = t("shop_desc_" .. hovered.key), theme.fonts.small
+      local w = hovered.w - 24
+      local _, lines = font:getWrap(text, w - 20)
+      local h = #lines * font:getHeight() + 14
+      local x, y = hovered.x + 12, hovered.y + hovered.h - 4
+      theme.card(x, y, w, h, theme.ink, { shadow = 0, radius = 8, border = 0 })
+      lg.setFont(font)
+      theme.color(theme.yellow)
+      lg.printf(text, x + 10, y + 7, w - 20)
+    end
+  end
+  drawShopTab(s)
+end
+
+-- While a bloom is dragged, dotted lines show which chips its pollen would reach for an untried cross.
+local function drawReach(dragItem)
+  local dots = {}
+  for _, o in ipairs(G.items) do
+    if o ~= dragItem and not o.merging and Idle.gap(dragItem, o) <= config.idle.reach
+        and not G.garden.recipes[G.brain.key(dragItem.id, o.id)] then
+      local dx, dy = o.x - dragItem.x, o.y - dragItem.y
+      local n = math.max(1, math.floor(math.sqrt(dx * dx + dy * dy) / 12))
+      for i = 1, n - 1 do
+        dots[#dots + 1], dots[#dots + 2] = dragItem.x + dx * i / n, dragItem.y + dy * i / n
+      end
+    end
+  end
+  if #dots == 0 then return end
+  theme.color(theme.orange, 0.7)
+  lg.setPointSize(4 * lg.getDPIScale() * theme.scale)
+  lg.points(dots)
+end
+
+-- Pollen grains arc from one parent to the other while a drift is in flight.
+local function drawDrifts()
+  if G.settings.reducedMotion then return end
+  for _, d in ipairs(G.drifts) do
+    local k = d.t / config.idle.drift_time
+    local ax, ay, bx, by = d.a.x, d.a.y, d.b.x, d.b.y
+    local cx, cy = (ax + bx) / 2, math.min(ay, by) - 50
+    for i = 0, 7 do
+      local u = k * 1.35 - i * 0.05
+      if u > 0 and u < 1 then
+        local x = (1 - u) ^ 2 * ax + 2 * (1 - u) * u * cx + u * u * bx
+        local y = (1 - u) ^ 2 * ay + 2 * (1 - u) * u * cy + u * u * by + math.sin(d.seed + i * 1.7 + u * 9) * 6
+        theme.color(theme.ink)
+        lg.circle("fill", x, y, 4.5)
+        theme.color(i % 2 == 0 and theme.yellow or theme.orange)
+        lg.circle("fill", x, y, 3.2)
+      end
+    end
+  end
 end
 
 local function drawItems()
   local dragItem = G.drag and G.drag.item
+  local drift = Idle.unlocked(G.garden)
+  if drift and dragItem then drawReach(dragItem) end
   for _, it in ipairs(G.items) do
     if it ~= dragItem then
       local s = it.shrink or 1
@@ -1455,17 +2033,18 @@ local function drawItems()
         w = it.w, scale = s, rot = it.rot,
         fill = isTarget and theme.yellow or theme.white,
         lift = isTarget and 2 or 0,
-        dim = not usable(it.id), wilting = wiltsNext(it.id),
+        dim = not usable(it.id), wilting = wiltsNext(it.id), ripe = drift and it.ripe or nil,
       })
     end
   end
+  if drift then drawDrifts() end
   if dragItem then
     local hot = G.dropTarget and not G.dropBlocked
     drawChip(dragItem.id, dragItem.x, dragItem.y, {
       w = dragItem.w, rot = dragItem.rot, lift = 3, scale = 1.06,
       fill = hot and theme.pink or theme.white,
       textColor = hot and theme.white or theme.ink,
-      dim = not usable(dragItem.id), wilting = wiltsNext(dragItem.id),
+      dim = not usable(dragItem.id), wilting = wiltsNext(dragItem.id), ripe = drift and dragItem.ripe or nil,
     })
   end
 end
@@ -1677,10 +2256,13 @@ local function drawBanner(cw)
   if not b then return end
   if b.milestone then return drawMilestone(b, cw) end
   if b.quest then return drawQuestBanner(b, cw) end
+  if b.idle then
+    return drawCelebration(b, cw, t("idle_banner_label"), theme.orange, t("idle_banner_title"), t("idle_banner_sub"))
+  end
   local k = bannerSlide(b)
   local tier = b.tier or 1
   local name = G.brain:name(b.id)
-  local from = t("banner_from", { a = G.brain:name(b.a), b = G.brain:name(b.b) })
+  local from = t(b.drifted and "banner_from_drift" or "banner_from", { a = G.brain:name(b.a), b = G.brain:name(b.b) })
   local nameW = theme.fonts.banner:getWidth(name)
   local w = math.max(nameW, theme.fonts.body:getWidth(from)) + 170
   w = math.min(w, cw - 40)
@@ -1880,6 +2462,7 @@ function Game.draw()
   drawHint(cw, H)
   lg.pop()
   drawQuest()
+  drawIdlePanel()
   drawControls(cw, H)
   drawSidebar()
   lg.push()
@@ -1892,6 +2475,7 @@ function Game.draw()
   drawBanner(cw)
   drawToast(cw, H)
   drawProgress()
+  drawShop()
   drawTooltip(W, H)
   drawButtons()
   if G.dialog then Dialog.draw(Game.dialogSpec(), G.dialog.selected) end

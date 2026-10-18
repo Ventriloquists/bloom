@@ -25,11 +25,41 @@ return {
 
   -- Rarity tiers by wordfreq Zipf frequency (first match wins). `key` selects strings/ text,
   -- `color` a theme colour; rarer blooms get bigger celebrations.
+  -- `nectar` is what a new bloom of that tier earns when pollen drift grows it.
   rarity = {
-    { key = "common",    min_zipf = 3.3, color = "cream",  petals = 46, pitch = 1.00 },
-    { key = "uncommon",  min_zipf = 2.5, color = "green",  petals = 60, pitch = 1.06 },
-    { key = "rare",      min_zipf = 1.9, color = "sky",    petals = 80, pitch = 1.12 },
-    { key = "mythic",    min_zipf = -1,  color = "violet", petals = 110, pitch = 1.19 },
+    { key = "common",    min_zipf = 3.3, color = "cream",  petals = 46, pitch = 1.00, nectar = 3 },
+    { key = "uncommon",  min_zipf = 2.5, color = "green",  petals = 60, pitch = 1.06, nectar = 5 },
+    { key = "rare",      min_zipf = 1.9, color = "sky",    petals = 80, pitch = 1.12, nectar = 10 },
+    { key = "mythic",    min_zipf = -1,  color = "violet", petals = 110, pitch = 1.19, nectar = 25 },
+  },
+
+  -- Pollen drift (normal mode only, from `unlock` discoveries): blooms in the garden ripen over
+  -- `ripen_time` seconds (times `speed_factor` per bought speed level). Two ripe blooms whose
+  -- chips are at most `reach` apart and whose pair is untried cross by themselves; the parents
+  -- stay and the result is planted beside them while the garden holds fewer than `max_items`.
+  -- Each drift earns nectar (rarity `nectar` for a new bloom, `nectar_known` otherwise), spent on
+  -- upgrades (`<name>_costs`, one entry per level) or a quest hint (`hint_cost`):
+  --   speed:   each level multiplies ripening time by `speed_factor`
+  --   spread:  each level lets a ripe bloom pollinate one more ripe neighbour at once
+  --   yield:   each level adds 1 nectar to every drift
+  --   chain:   blooms grown by drift are born ripe, so finds can set off chain reactions
+  --   shuffle: once the garden has stalled for `shuffle_delay` seconds (every chip ripe, no
+  --            untried pair in reach), the chips swap places at random
+  idle = {
+    unlock       = 50,
+    ripen_time   = 24,
+    speed_factor = 0.8,
+    speed_costs  = { 10, 25, 50, 100, 200 },
+    spread_costs = { 15, 40, 100 },
+    yield_costs  = { 20, 50, 120, 300, 750 },
+    chain_costs  = { 500 },
+    shuffle_costs = { 300 },
+    shuffle_delay = 3,
+    reach        = 64,
+    drift_time   = 1.2,
+    max_items    = 24,
+    nectar_known = 1,
+    hint_cost    = 15,
   },
 
   -- Discovery counts that trigger a milestone celebration (plus "every bloom").

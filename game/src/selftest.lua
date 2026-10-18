@@ -510,6 +510,381 @@ local function testHard(brain, check)
   Save.writeHard(false)
 end
 
+local function testIdle(brain, check)
+  local Idle = require("src.idle")
+  local idle = config.idle
+  local G
+
+  -- A normal garden with `n` discoveries (seeds first, then vocabulary fillers), freshly loaded.
+  local function gardenWith(n, announced)
+    Save.erase()
+    G = Game.init(brain, false)
+    for w = config.start_count + 1, brain.count do
+      if #G.garden.discovered >= n then break end
+      G.garden.known[w] = true
+      table.insert(G.garden.discovered, w)
+    end
+    G.garden.idleAnnounced = announced
+    assert(Game.save())
+    G = Game.init(brain, false)
+    G.items, G.banners = {}, {}
+    return G
+  end
+
+  -- Two chips side by side, within pollen reach of each other.
+  local function plantPair(a, b, ripe, gap)
+    local ia = Game.spawn(a, 300, 420)
+    local ib = Game.spawn(b, 600, 420)
+    ib.x = ia.x + (ia.w + ib.w) / 2 + (gap or 20)
+    ia.born, ib.born, ia.ripe, ib.ripe = -10, -10, ripe or 1, ripe or 1
+    return ia, ib
+  end
+
+  local function untriedPair()
+    local list = G.garden.discovered
+    for i = #list, 1, -1 do
+      for j = i, 1, -1 do
+        if not G.garden.recipes[brain.key(list[i], list[j])] and not G.driftKeys[brain.key(list[i], list[j])] then
+          return list[i], list[j]
+        end
+      end
+    end
+  end
+
+  local function idleBanners()
+    local n = 0
+    for _, b in ipairs(G.banners) do if b.idle then n = n + 1 end end
+    return n
+  end
+
+  -- Locked below the unlock count: nothing ripens, the panel says how far there is to go.
+  gardenWith(idle.unlock - 1)
+  local a, b = untriedPair()
+  local pa, pb = plantPair(a, b, 0)
+  Game.update(idle.ripen_time * 2)
+  local panel = Game.idlePanel()
+  check("test_idle_locked", pa.ripe == 0 and pb.ripe == 0 and #G.drifts == 0 and panel and panel.locked
+    and Game.shop() == nil and idleBanners() == 0, pa.ripe)
+
+  -- Reaching the unlock count announces pollen drift once.
+  G.items = {}
+  while #G.garden.discovered < idle.unlock do
+    local x, y = untriedPair()
+    Game.combineIds(x, y)
+    G.items = {}
+  end
+  Game.update(0.01)
+  Game.update(0.01)
+  check("test_idle_unlock", idleBanners() == 1 and G.garden.idleAnnounced and Game.idlePanel() == nil
+    and Game.shop() ~= nil, idleBanners())
+
+  -- Ripening follows the garden's speed level.
+  gardenWith(idle.unlock, true)
+  Game.update(1 / 60)
+  local single = Game.spawn(G.garden.discovered[1], 300, 420)
+  single.ripe = 0
+  Game.update(Idle.ripenTime(0) / 2)
+  check("test_idle_ripen", math.abs(single.ripe - 0.5) < 1e-6 and #G.drifts == 0, single.ripe)
+
+  -- Two ripe neighbours with an untried pair drift: the recipe is recorded, nectar is earned,
+  -- the parents stay (unripe again), a new bloom is planted beside them, par is untouched.
+  local spawned, spawnNear, driftOk, tries = false, false, true, 0
+  while not spawned and tries < 20 do
+    tries = tries + 1
+    G.items, G.banners = {}, {}
+    a, b = untriedPair()
+    pa, pb = plantPair(a, b, 1)
+    local nectar, crosses = G.garden.nectar, G.garden.quest and G.garden.quest.crosses
+    local known = #G.garden.discovered
+    Game.update(0)
+    local started = #G.drifts == 1 and pa.drifts == 1 and pb.drifts == 1
+    Game.update(idle.drift_time)
+    local r = G.garden.recipes[brain.key(a, b)]
+    local isNew = #G.garden.discovered == known + 1
+    local earned = isNew and config.rarity[brain:rarity(r)].nectar or idle.nectar_known
+    driftOk = driftOk and started and r ~= nil and #G.drifts == 0 and G.garden.nectar == nectar + earned
+      and G.items[1] == pa and G.items[2] == pb and pa.ripe == 0 and pb.ripe == 0
+      and (not crosses or G.garden.quest.crosses == crosses)
+    if isNew then
+      spawned = #G.items == 3 and G.items[3].id == r
+      spawnNear = spawned and math.min(Idle.gap(G.items[3], pa), Idle.gap(G.items[3], pb)) <= idle.reach
+      local driftBanner = false
+      for _, bn in ipairs(G.banners) do driftBanner = driftBanner or (bn.id == r and bn.drifted) end
+      spawned = spawned and driftBanner
+    end
+  end
+  check("test_idle_drift", driftOk, tries)
+  check("test_idle_spawn", spawned and spawnNear, tries)
+  Game.update(0.01)
+  renderTo("idle-drift.png")
+
+  -- Far apart, or with an already tried pair, ripe chips do not drift.
+  G.items = {}
+  a, b = untriedPair()
+  plantPair(a, b, 1, idle.reach + 30)
+  local tried = G.garden.discovered[1]
+  G.garden.recipes[brain.key(tried, tried)] = G.garden.recipes[brain.key(tried, tried)] or tried
+  local before = 0
+  for _ in pairs(G.garden.recipes) do before = before + 1 end
+  plantPair(tried, tried, 1).y = 560
+  G.items[#G.items].y = 560
+  Game.update(idle.drift_time * 2)
+  local after = 0
+  for _ in pairs(G.garden.recipes) do after = after + 1 end
+  check("test_idle_pairs", #G.drifts == 0 and after == before, after - before)
+
+  -- A parent removed mid-flight cancels the drift without spending the pair.
+  G.items = {}
+  a, b = untriedPair()
+  pa = plantPair(a, b, 1)
+  Game.update(0)
+  table.remove(G.items, 1)
+  Game.update(idle.drift_time)
+  check("test_idle_cancel", G.garden.recipes[brain.key(a, b)] == nil and next(G.driftKeys) == nil
+    and #G.drifts == 0)
+
+  -- The upgrade shop opens from its tab over the vault, takes the vault's clicks while open,
+  -- and closes with Escape or when typing a search; whether it is open is remembered.
+  G.items = {}
+  local function clickAt(x, y)
+    Game.mousepressed((x + 4) * theme.scale, (y + 4) * theme.scale, 1)
+    Game.mousereleased((x + 4) * theme.scale, (y + 4) * theme.scale, 1)
+  end
+  local shop = Game.shop()
+  local closedAtStart = not shop.open and shop.k == 0
+  clickAt(shop.tab.x, shop.tab.y)
+  Game.update(0.5)
+  shop = Game.shop()
+  local opened = shop.open and shop.k == 1 and #shop.rows == #Idle.upgrades
+  G.layoutDirty = true
+  Game.update(0)
+  local cell = G.cells[1]
+  local sg = { x = shop.x + 30, y = 210 } -- where the vault grid sits under the shop
+  clickAt(sg.x, sg.y)
+  local covered = G.drag == nil and cell ~= nil
+  Game.keypressed("escape")
+  local escaped = not G.settings.shopOpen
+  clickAt(shop.tab.x, shop.tab.y)
+  Game.textinput("a")
+  local typedClosed = not G.settings.shopOpen and G.search == "a"
+  Game.keypressed("escape")
+  clickAt(shop.tab.x, shop.tab.y)
+  Game.update(0.5)
+  assert(Game.save())
+  check("test_idle_shop", closedAtStart and opened and covered and escaped and typedClosed
+    and require("src.settings").read().shopOpen,
+    tostring(opened) .. "/" .. tostring(covered) .. "/" .. tostring(escaped) .. "/" .. tostring(typedClosed))
+
+  -- Upgrades are bought from the shop's rows.
+  local function clickPanel(key)
+    for _, row in ipairs(Game.shop().rows) do
+      if row.key == key then return clickAt(row.button.x, row.button.y) end
+    end
+    error("Missing upgrade row: " .. key)
+  end
+  local cost = Idle.cost("speed", 0)
+  G.garden.nectar, G.toast = cost - 1, nil
+  clickPanel("speed")
+  local refused = G.garden.speed == 0 and G.garden.nectar == cost - 1 and G.toast ~= nil
+  G.garden.nectar = cost
+  clickPanel("speed")
+  check("test_idle_speed", refused and G.garden.speed == 1 and G.garden.nectar == 0
+    and Idle.ripenTime(1) < Idle.ripenTime(0), G.garden.speed)
+
+  -- Every upgrade can be bought level by level until its button reports it is maxed out.
+  local levelsOk = true
+  for _, key in ipairs(Idle.upgrades) do
+    while Idle.cost(key, G.garden[key]) do
+      local level = G.garden[key]
+      G.garden.nectar = Idle.cost(key, level)
+      clickPanel(key)
+      levelsOk = levelsOk and G.garden[key] == level + 1 and G.garden.nectar == 0
+    end
+    G.garden.nectar = 99999
+    clickPanel(key)
+    levelsOk = levelsOk and G.garden[key] == Idle.maxLevel(key) and G.garden.nectar == 99999
+  end
+  local maxedOk = true
+  for _, row in ipairs(Game.shop().rows) do
+    maxedOk = maxedOk and row.button.cost == nil and row.button.label == t("shop_max") and row.level == row.max
+  end
+  check("test_idle_upgrades", levelsOk and maxedOk and config.idle.chain_costs[1] == 500
+    and config.idle.shuffle_costs[1] == 300)
+  for _, key in ipairs(Idle.upgrades) do G.garden[key] = 0 end
+
+  -- A ripe bloom pollinates up to 1 + spread ripe neighbours at once, each its own cross.
+  local function untriedWith(center, n)
+    local out = {}
+    for i = #G.garden.discovered, 1, -1 do
+      local w = G.garden.discovered[i]
+      if #out == n then break end
+      if w ~= center and not G.garden.recipes[brain.key(center, w)] then out[#out + 1] = w end
+    end
+    return out
+  end
+  G.items, G.garden.spread = {}, 2
+  local center = G.garden.discovered[#G.garden.discovered]
+  local others = untriedWith(center, 3)
+  local hub = Game.spawn(center, 420, 420)
+  hub.ripe, hub.born = 1, -10
+  local around = {}
+  for i, w in ipairs(others) do
+    local it = Game.spawn(w, 420, 420)
+    it.x = (i == 1) and hub.x - (hub.w + it.w) / 2 - 20 or (i == 2) and hub.x + (hub.w + it.w) / 2 + 20 or hub.x
+    it.y = (i == 3) and hub.y + hub.h + 20 or hub.y
+    it.ripe, it.born = 1, -10
+    around[i] = it
+  end
+  Game.update(0)
+  local spreadStart = #G.drifts == 3 and hub.drifts == 3
+  Game.update(idle.drift_time)
+  local spreadDone = hub.drifts == 0 and #G.drifts == 0
+  for _, w in ipairs(others) do spreadDone = spreadDone and G.garden.recipes[brain.key(center, w)] ~= nil end
+  check("test_idle_spread", spreadStart and spreadDone, #G.drifts)
+  G.garden.spread = 0
+
+  -- Yield adds nectar to every drift; chain makes drift-grown blooms start ripe.
+  G.garden.yield, G.garden.chain = 2, 1
+  local yieldOk, chainOk, chainTries = true, false, 0
+  while not chainOk and chainTries < 20 do
+    chainTries = chainTries + 1
+    G.items, G.banners = {}, {}
+    a, b = untriedPair()
+    pa, pb = plantPair(a, b, 1)
+    local nectar, known = G.garden.nectar, #G.garden.discovered
+    Game.update(0)
+    Game.update(idle.drift_time)
+    local r = G.garden.recipes[brain.key(a, b)]
+    local isNew = #G.garden.discovered == known + 1
+    local base = isNew and config.rarity[brain:rarity(r)].nectar or idle.nectar_known
+    yieldOk = yieldOk and G.garden.nectar == nectar + base + 2
+    chainOk = isNew and #G.items == 3 and G.items[3].ripe == 1
+  end
+  check("test_idle_yield", yieldOk, G.garden.nectar)
+  check("test_idle_chain", chainOk, chainTries)
+  G.garden.yield, G.garden.chain = 0, 0
+
+  -- Shuffle swaps a stalled garden's chips around, but only once it is bought.
+  local function stalledGarden()
+    G.items, G.floaters = {}, {}
+    a, b = untriedPair()
+    plantPair(a, b, 1, idle.reach + 40)
+  end
+  stalledGarden()
+  Game.update(idle.shuffle_delay + 0.1)
+  local unbought = G.items[1].tx == nil and G.items[2].tx == nil
+  G.garden.shuffle = 1
+  stalledGarden()
+  Game.update(idle.shuffle_delay / 2)
+  local waited = G.items[1].tx == nil
+  Game.update(idle.shuffle_delay / 2 + 0.1)
+  local moved = G.items[1].tx ~= nil and G.items[2].tx ~= nil and G.stallTime == 0
+  -- Nothing to gain (every pair in the garden tried): no shuffling.
+  G.items, G.floaters = {}, {}
+  local tried2 = G.garden.discovered[1]
+  G.garden.recipes[brain.key(tried2, tried2)] = G.garden.recipes[brain.key(tried2, tried2)] or tried2
+  plantPair(tried2, tried2, 1, idle.reach + 40)
+  Game.update(idle.shuffle_delay + 0.1)
+  local idleWhenDone = G.items[1].tx == nil and #G.floaters == 0
+  check("test_idle_shuffle", unbought and waited and moved and idleWhenDone,
+    tostring(unbought) .. "/" .. tostring(waited) .. "/" .. tostring(moved) .. "/" .. tostring(idleWhenDone))
+  G.garden.shuffle = 0
+
+  -- A hint names the next cross of the quest's chain; it costs nectar and clears once grown.
+  Game.rollQuest()
+  local q = G.garden.quest
+  G.garden.nectar = idle.hint_cost
+  local card = Game.questCard()
+  local hb = card.hint
+  if hb then
+    Game.mousepressed((hb.x + 4) * theme.scale, (hb.y + 4) * theme.scale, 1)
+    Game.mousereleased((hb.x + 4) * theme.scale, (hb.y + 4) * theme.scale, 1)
+  end
+  local hint = q and q.hint
+  local hintOk = hint ~= nil and G.garden.nectar == 0 and G.garden.known[hint[1]] and G.garden.known[hint[2]]
+    and not G.garden.known[hint[3]]
+  local hintSaved = hint and { hint[1], hint[2], hint[3] }
+  check("test_idle_hint_buy", hintOk, q and brain:name(q.target))
+
+  -- Nectar, speed, ripeness, the hint and the quest chain survive a reload.
+  G.items = {}
+  Game.spawn(G.garden.discovered[2], 320, 430).ripe = 0.5
+  G.garden.nectar = 7
+  local levels = { speed = 1, spread = 2, yield = 3, chain = 1, shuffle = 1 }
+  for key, level in pairs(levels) do G.garden[key] = level end
+  local chainLen = G.questChain and #G.questChain or 0
+  assert(Game.save())
+  G = Game.init(brain, false)
+  q = G.garden.quest
+  local levelsKept = true
+  for key, level in pairs(levels) do levelsKept = levelsKept and G.garden[key] == level end
+  check("test_idle_save", G.garden.nectar == 7 and levelsKept and G.garden.idleAnnounced
+    and #G.items == 1 and math.abs(G.items[1].ripe - 0.5) < 1e-3
+    and q and q.hint and hintSaved and q.hint[3] == hintSaved[3]
+    and G.questChain and #G.questChain == chainLen, G.garden.nectar)
+  -- The first pollen drift saves had only nectar, speed and the unlock flag.
+  local Storage = require("src.storage")
+  assert(Storage.write("old-drift.sav", "V\t1\nD\tWater\nP\t12\t2\t1\n"))
+  local oldFile = config.save_file
+  config.save_file = "old-drift.sav"
+  local old = Save.read(brain)
+  config.save_file = oldFile
+  Storage.erase("old-drift.sav")
+  check("test_idle_save_old", old and old.nectar == 12 and old.speed == 2 and old.idleAnnounced
+    and old.spread == 0 and old.yield == 0 and old.chain == 0 and old.shuffle == 0)
+  for key in pairs(levels) do G.garden[key] = 0 end
+
+  if hintSaved then
+    local r = Game.combineIds(hintSaved[1], hintSaved[2])
+    check("test_idle_hint_grow", r == hintSaved[3] and q.hint == nil, brain:name(r))
+  else
+    check("test_idle_hint_grow", false, "no hint")
+  end
+
+  -- A chain whose next step now grows something else gives no hint and costs nothing.
+  local x, y = untriedPair()
+  local wrong = Game.combineIds(x, y)
+  local ghost
+  for w = brain.count, 1, -1 do
+    if not G.garden.known[w] and w ~= wrong then ghost = w; break end
+  end
+  G.questChain = { { x, y, ghost } }
+  q.hint, q.done = nil, false
+  G.garden.nectar = idle.hint_cost
+  check("test_idle_hint_cold", not Game.buyHint() and G.garden.nectar == idle.hint_cost and q.hint == nil)
+
+  -- Hard mode has no pollen drift.
+  Save.erase(true)
+  G = Game.init(brain, true)
+  for w = config.start_count + 1, brain.count do
+    if #G.garden.discovered >= idle.unlock + 5 then break end
+    G.garden.known[w] = true
+    table.insert(G.garden.discovered, w)
+  end
+  G.items = {}
+  a, b = G.garden.recent[1], G.garden.recent[2]
+  pa, pb = plantPair(a, b, 0)
+  Game.update(idle.ripen_time * 2)
+  check("test_idle_hard", pa.ripe == 0 and #G.drifts == 0 and Game.idlePanel() == nil and Game.shop() == nil
+    and not Game.questCard().hint, pa.ripe)
+  Save.erase(true)
+  Save.writeHard(false)
+
+  -- RESET clears nectar and speed along with the garden.
+  G = Game.init(brain, false)
+  G.items = {}
+  for _, bt in ipairs(Game.buttons()) do
+    if bt.key == "reset" then Game.mousepressed((bt.x + 5) * theme.scale, (bt.y + 5) * theme.scale, 1) end
+  end
+  Game.keypressed("tab")
+  Game.keypressed("return")
+  local levelsCleared = true
+  for _, key in ipairs(Idle.upgrades) do levelsCleared = levelsCleared and G.garden[key] == 0 end
+  check("test_idle_reset", G.garden.nectar == 0 and levelsCleared and not G.garden.idleAnnounced
+    and #G.drifts == 0, G.garden.nectar)
+  Save.erase()
+end
+
 function SelfTest.run(brain)
   assert(require("src.storage").erase("settings.sav"))
   local passed, failed = 0, 0
@@ -783,6 +1158,7 @@ function SelfTest.run(brain)
   check("test_reach", #G.garden.discovered > 300, #G.garden.discovered)
   Save.erase()
 
+  testIdle(brain, check)
   require("src.release_test").run(brain, check)
   print(t("test_summary", { passed = passed, failed = failed }))
   return failed == 0
@@ -799,9 +1175,16 @@ function SelfTest.setupShot(brain)
   end
   G.items, G.banners = {}, {}
   local list = G.garden.discovered
+  -- Pollen drift: chips at assorted ripeness, and two neighbours that ripen and start drifting
+  -- pollen shortly before the screenshot is taken.
+  G.garden.idleAnnounced, G.garden.nectar, G.garden.speed = true, 37, 1
   for i = 1, 8 do
-    Game.spawn(list[#list - i * 3], 120 + ((i - 1) % 4) * 190, 220 + math.floor((i - 1) / 4) * 120 + (i % 2) * 30)
+    local it = Game.spawn(list[#list - i * 3], 120 + ((i - 1) % 4) * 190, 230 + math.floor((i - 1) / 4) * 130 + (i % 2) * 30)
+    it.ripe = 0.1 + 0.09 * i
   end
+  local a, b = G.items[1], G.items[2]
+  b.x = a.x + (a.w + b.w) / 2 + 26
+  a.ripe, b.ripe = 0.97, 0.97
   local count = #G.garden.discovered
   for a = 1, count do
     for b = a, count do

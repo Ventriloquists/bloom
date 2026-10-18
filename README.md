@@ -77,6 +77,52 @@ back. Each mode has its own save, and the game reopens in the mode you played la
 - Quests only propose targets whose recipe chain can be grown from the window as it slides,
   and warmth only considers usable blooms.
 
+### Pollen drift (idle)
+
+Pollen drift unlocks at **50 discovered blooms**, in normal mode only. Until then, a small
+panel under the title shows how many blooms are still needed. Reaching 50 plays an
+"UNLOCKED" banner, and older saves already past 50 show it once on load.
+
+- **Ripening:** every chip in the garden ripens over 24 seconds. A ring around its flower fills
+  green and turns into a glowing orange ring once ripe. Dragged, merging and drifting chips
+  don't ripen. Ripening also pauses while a dialog is open.
+- **Drift:** a ripe chip pairs with the closest ripe chip within reach (64 px between chip
+  edges) if that pair is **untried**. Pollen arcs between them, and they cross by themselves.
+  - Both parents **stay** and start ripening again.
+  - A new bloom is planted beside them, so clusters keep growing. This stops once the garden
+    holds 24 chips; after that, new blooms only go to the vault.
+  - Tried pairs never drift, so a settled garden stops until you plant or rearrange blooms.
+  - While you drag a bloom, orange dots show which chips its pollen would reach.
+- **Crosses:** drifts spend untried pairs like normal crosses (including the last-pair rescue).
+  They never count against quest par, but a drift can still complete a quest. The discovery
+  banner says "pollen drift".
+- **Nectar:** each drift earns nectar. A new bloom earns 3 / 5 / 10 / 25 by rarity, and a
+  known result earns 1. Before unlocking, a note under the title shows how many blooms are
+  still needed.
+- **Upgrade shop:** once unlocked, a honeycomb tab on the vault's left edge shows your nectar
+  (12.3k style for big numbers). A pink dot means something is affordable. Clicking the tab
+  slides the **UPGRADES** panel over the vault, and clicking it again (or Escape) closes it.
+  Typing a search also closes it, so you can see the vault. Whether it's open is remembered.
+  - The top of the panel is a big nectar counter, with the nectar earned in the last minute.
+  - Below it is one row per upgrade: its name, level pips, what it does, its effect now → next,
+    and a BUY button (yellow when affordable, green at MAX).
+
+  Upgrades:
+  - **FASTER** (10, 25, 50, 100, 200): each level cuts ripening time by 20%.
+  - **SPREAD** (15, 40, 100): each level lets a ripe bloom pollinate one more ripe neighbour at
+    once, up to 4. Each drift is its own cross.
+  - **NECTAR +1** (20, 50, 120, 300, 750): each level adds 1 nectar to every drift.
+  - **CHAIN** (500, once): blooms grown by drift are born ripe, so a find can set off a chain
+    reaction.
+  - **SHUFFLE** (300, once): after 3 s of stall, the chips swap places at random. A stall is
+    when every chip is ripe, no pair within reach is untried, but some pair further apart is.
+    A garden whose pairs are all tried is left alone.
+- **HINT** (15 nectar, on the quest card): names the next cross of the quest's recipe chain.
+  The hint stays until you grow that cross. If a cross tried since the quest began now grows
+  something else, the trail has gone cold: you get no hint and pay nothing.
+- Nectar, upgrade levels, each chip's ripeness, the hint and the quest's chain are saved.
+  RESET clears them. Tunables live in `config.idle`, and nectar per rarity in `config.rarity`.
+
 ## How combining works
 
 1. `tools/build_embeddings.py` extracts candidates from the **local model's tokenizer**, not
@@ -187,6 +233,12 @@ The game tests cover:
 - hard mode: the sliding window, reviving wilted blooms, vault order, refusing wilted
   blooms (vault, Enter and drag & drop), window pair counts, rescue/stuck states,
   window-aware quests, and separate saves with mode switching
+- pollen drift: lock/unlock, ripening, drifting only between ripe neighbours with untried pairs,
+  nectar, planting beside the parents, par untouched, mid-flight cancellation, every upgrade
+  (speed, spread, nectar +1, chain, shuffle), the upgrade shop (tab, covering the vault, Escape,
+  typing, remembered), hints (including a cold trail), save/load (also of
+  older saves), no drift in hard mode, reset, and layout at both
+  release window sizes
 - 50 ms budgets for scoring and kin lookup, 250 ms for choosing a quest
 
 Python tests cover the filtering pipeline, dictionary generation and the PCA rotation (dot
