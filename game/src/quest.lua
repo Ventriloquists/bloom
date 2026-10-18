@@ -6,15 +6,60 @@ local Recent = require("src.recent")
 
 local Quest = {}
 
+-- Walks and verification share the live crafting rules, including cached recipes and rescue.
+local function simulation(brain, garden)
+  local made, pool = {}, {}
+  local recipes = setmetatable({}, { __index = garden.recipes })
+  local window = garden.hard and config.hard.window
+  local function isKnown(w) return garden.known[w] or made[w] end
+  for i, id in ipairs(window and garden.recent or garden.discovered) do pool[i] = id end
+  local count = #garden.discovered
+  local untried = count * (count + 1) / 2
+  if window then
+    untried = Recent.untried(pool, recipes, brain.key)
+  else
+    for key in pairs(garden.recipes) do
+      local a, b = key:match("^(%d+):(%d+)$")
+      if a and isKnown(tonumber(a)) and isKnown(tonumber(b)) then untried = untried - 1 end
+    end
+  end
+  local function cross(a, b)
+    if not isKnown(a) or not isKnown(b) then return nil end
+    if window and not (Recent.has(pool, a) and Recent.has(pool, b)) then return nil end
+    local key = brain.key(a, b)
+    local r = recipes[key]
+    if not r then
+      r = brain:combine(a, b, isKnown, untried == 1 and count < brain.count, garden.anti)
+      recipes[key] = r
+      untried = untried - 1
+    end
+    local fresh = not isKnown(r)
+    if fresh then
+      made[r], count = true, count + 1
+      if not window then
+        pool[#pool + 1] = r
+        untried = untried + count
+        for _, other in ipairs(pool) do
+          if recipes[brain.key(r, other)] then untried = untried - 1 end
+        end
+      end
+    end
+    if window then
+      Recent.touch(pool, r, window)
+      untried = Recent.untried(pool, recipes, brain.key)
+    end
+    return r, fresh
+  end
+  return pool, cross
+end
+
 -- Random crosses from the garden, mostly building on what the walk just found. `found(r, from)`
 -- is called for each newly found word; returning true ends the walk early. In hard mode the
 -- walk only crosses blooms in its own copy of the recent window, which slides as it grows.
 local function walk(brain, garden, opts, found)
-  local known, recipes = garden.known, garden.recipes
   local window = garden.hard and config.hard.window
-  local made, sim, pool, fresh, from = {}, {}, {}, {}, {}
-  local function isKnown(w) return known[w] or made[w] end
-  for i, id in ipairs(window and garden.recent or garden.discovered) do pool[i] = id end
+  local pool, cross = simulation(brain, garden)
+  local made, fresh, from = {}, {}, {}
   local rand = love.math.random
   for _ = 1, opts.walk_crosses do
     if window then
@@ -25,16 +70,10 @@ local function walk(brain, garden, opts, found)
     end
     local a = (#fresh > 0 and rand() < opts.fresh_bias) and fresh[rand(#fresh)] or pool[rand(#pool)]
     local b = pool[rand(#pool)]
-    local key = brain.key(a, b)
-    local r = recipes[key] or sim[key]
-    if not r then
-      r = brain:combine(a, b, isKnown)
-      sim[key] = r
-    end
-    if window then Recent.touch(pool, r, window) end
-    if not isKnown(r) then
+    local r, isNew = cross(a, b)
+    if isNew then
       made[r] = true
-      if not window then pool[#pool + 1], fresh[#fresh + 1] = r, r end
+      if not window then fresh[#fresh + 1] = r end
       from[r] = { a, b }
       if found(r, from) then return end
     end
@@ -60,20 +99,10 @@ end
 -- chain must also hold when only its own crosses are made. In hard mode every step's
 -- ingredients must also still be in the recent window as the chain slides it along.
 function Quest.verify(brain, garden, chain)
-  local made = {}
-  local function isKnown(w) return garden.known[w] or made[w] end
-  local window
-  if garden.hard then
-    window = {}
-    for i, id in ipairs(garden.recent) do window[i] = id end
-  end
+  local _, cross = simulation(brain, garden)
   for _, step in ipairs(chain) do
     local a, b, r = step[1], step[2], step[3]
-    if not isKnown(a) or not isKnown(b) then return false end
-    if window and not (Recent.has(window, a) and Recent.has(window, b)) then return false end
-    if (garden.recipes[brain.key(a, b)] or brain:combine(a, b, isKnown)) ~= r then return false end
-    made[r] = true
-    if window then Recent.touch(window, r, config.hard.window) end
+    if cross(a, b) ~= r then return false end
   end
   return true
 end

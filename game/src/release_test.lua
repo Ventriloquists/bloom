@@ -6,6 +6,7 @@ local Settings = require("src.settings")
 local Dialog = require("src.dialog")
 local Petals = require("src.petals")
 local theme = require("src.theme")
+local t = require("src.i18n").t
 
 local Test = {}
 
@@ -75,6 +76,7 @@ function Test.run(brain, check)
     check("test_save_failure", not result and G.saveError and G.saveTimer == 5)
     local state = G
     check("test_mode_save_failure", Game.setHard(true) == false and Game.state() == state and not state.garden.hard)
+    check("test_mode_save_failure", Game.setAnti(true) == false and Game.state() == state and not state.garden.anti)
     Game.combineIds(1, 2)
     local before = #G.garden.discovered
     press("reset")
@@ -173,10 +175,36 @@ function Test.run(brain, check)
     press("reset")
     screenshot("release-reset-" .. size[1] .. ".png")
     Game.keypressed("escape")
+
+    for _, hard in ipairs({ false, true }) do
+      assert(Game.setAnti(true) ~= false)
+      assert(Game.setHard(hard) ~= false)
+      G = Game.state()
+      Game.update(0.01)
+      local subtitle = t(hard and "subtitle_anti_hard" or "subtitle_anti", { n = config.hard.window })
+      local antiFits = theme.fonts.banner:getWidth(t("title_anti")) + 35 <= cw
+        and theme.fonts.body:getWidth(subtitle) + 54 <= cw
+      for _, b in ipairs(Game.buttons()) do
+        antiFits = antiFits and b.x >= 0 and b.y >= 0 and b.x + b.w <= cw and b.y + b.h <= height
+      end
+      check("test_anti_layout", antiFits, size[1] .. "/" .. tostring(hard))
+      Game.combineIds(1, 2)
+      G.banners = {}
+      screenshot("release-anti" .. (hard and "-hard-" or "-") .. size[1] .. ".png")
+      press("reset")
+      check("test_anti_reset_label", Game.dialogSpec().body:find(Game.modeName(), 1, true) ~= nil)
+      Game.keypressed("escape")
+    end
+    assert(Game.setAnti(false))
+    assert(Game.setHard(false))
+    G = Game.state()
   end
   assert(love.window.setMode(W, H, flags))
   Game.resize()
   assert(Save.erase())
+  assert(Save.erase(true))
+  assert(Save.erase(false, true))
+  assert(Save.erase(true, true))
   assert(Storage.erase("settings.sav"))
   Petals.reducedMotion = false
 end

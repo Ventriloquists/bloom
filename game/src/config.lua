@@ -5,6 +5,8 @@ return {
   test_identity   = "bloomcraft-selftest",
   save_file       = "garden.sav",
   hard_save_file  = "garden-hard.sav",
+  anti_save_file  = "garden-anti.sav",
+  anti_hard_save_file = "garden-anti-hard.sav",
   mode_file       = "mode.sav",
 
   -- Hard mode: only the `window` most recently grown blooms can be crossed. Growing a bloom

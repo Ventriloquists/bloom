@@ -254,8 +254,8 @@ end
 -- Last-pair rescue restricts scoring to unknown words, even over a known override.
 -- Score: cos(w, a + b) - hub_penalty * hub(w) - variant_penalty * [w is a variant of a or b]
 --        + novelty_bonus * [neither w nor its inflection root is known]
-function Brain:combine(a, b, isKnown, requireNew)
-  local override = self.overrides[Brain.key(a, b)]
+function Brain:combine(a, b, isKnown, requireNew, anti)
+  local override = not anti and self.overrides[Brain.key(a, b)]
   if override and (not requireNew or not isKnown(override)) then return override, true end
 
   local dim, vec, family = self.dim, self.vec, self.family
@@ -263,11 +263,21 @@ function Brain:combine(a, b, isKnown, requireNew)
   local mix, norm = {}, 0
   for k = 1, dim do
     local v = vec[oa + k] + vec[ob + k]
-    mix[k] = v
+    mix[k] = anti and -v or v
     norm = norm + v * v
   end
   norm = math.sqrt(norm)
   if norm < 1e-6 then norm = 1 end
+
+  -- Negate the query, not the search scale: pruning needs a positive scale.
+  -- With unit vectors, maximizing this dot product finds the furthest word from the blend.
+  if anti then
+    local top = self:search(mix, 1 / norm, 1, {
+      skipA = a, skipB = b, unknownOnly = requireNew and isKnown or nil,
+    })
+    assert(top[1], i18n.t("err_no_candidate"))
+    return top[1].id, false
+  end
 
   local novelty, variant = config.novelty_bonus, config.variant_penalty
   local function extra(w)

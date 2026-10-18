@@ -25,7 +25,7 @@ UI is drawn smaller (down to 60%, see `config.ui`) so small windows keep the ful
 
 **CLEAR** removes only loose blooms; discoveries and recipes stay in the vault. **RESET**
 opens a cancel-first confirmation showing which garden and how much progress will be reset.
-The other mode and accessibility preferences are preserved. A failed reset write does not
+The other gardens and accessibility preferences are preserved. A failed reset write does not
 replace the active garden.
 
 - **Rarity:** every term has a tier from its real-world word frequency: common, uncommon, rare
@@ -61,8 +61,9 @@ The choice is remembered.
 
 ### Hard mode
 
-Press **HARD** (next to RESET) to switch to a separate hard-mode garden; press it again to go
-back. Each mode has its own save, and the game reopens in the mode you played last.
+Press **NORMAL** (next to RESET) to switch to **HARD**; press **HARD** to go back.
+This preserves the ANTI toggle. Each combination of toggles has its own save, and the
+game reopens in the mode you played last.
 
 - Only your **12 most recently grown blooms** can be crossed (`config.hard.window`). Growing a
   bloom (new *or* already known) makes it the newest; the oldest then **wilts**. The starting
@@ -77,6 +78,27 @@ back. Each mode has its own save, and the game reopens in the mode you played la
 - Quests only propose targets whose recipe chain can be grown from the window as it slides,
   and warmth only considers usable blooms.
 
+### Anti-Bloomcraft
+
+Press **ANTI OFF** to turn **ANTI ON**: instead of growing towards the blend of two blooms,
+grow as far away from it as possible. Toggle it again to return. ANTI works with either NORMAL
+or HARD, giving four independent gardens without changing any existing recipes or progress.
+
+- **Exact inversion:** for normalized blend `q = normalize(A + B)`, choose the eligible word
+  maximizing `dot(w, -q)` (equivalently minimizing cosine similarity to the blend). Inputs are
+  excluded, self-crosses work, and input order does not matter. There are no pinned recipes,
+  hubness penalties, novelty bonuses, or inflection penalties in ANTI.
+- **Distance, not antonyms:** expect unexpected semantic detours, not dictionary opposites.
+  Different pairs can converge on the same distant bloom. Recipes are cached in that garden.
+  Exact score ties choose the lowest vocabulary ID; a zero blend uses that same tie rule.
+- **Keep exploring:** the last untried pair picks the furthest *undiscovered* bloom if any remain.
+  Cached recipes never change, even when replayed for a quest or to revive a wilted bloom.
+- **Quests:** targets and their verified recipe chains use inversion, including last-pair
+  rescue and the sliding window in ANTI + HARD. Warmth still means similarity to the target,
+  not how close the next inverted cross will land.
+- **Mode cues:** the title and subtitle change to ANTI-BLOOMCRAFT, the ANTI button turns dark,
+  and RESET names exactly which garden it will reset. Accessibility preferences remain shared.
+
 ## How combining works
 
 1. `tools/build_embeddings.py` extracts candidates from the **local model's tokenizer**, not
@@ -89,7 +111,7 @@ back. Each mode has its own save, and the game reopens in the mode you played la
    cap**. The five starting seeds must also pass these filters. Candidates are sorted for
    reproducible IDs, embedded with Qwen3-Embedding (last-token pooling, Matryoshka-truncated
    to 256 dims), and exported to `game/data/`. The current export contains 20,032 terms.
-2. In game, `A + B` → the element `w` that maximises
+2. With ANTI off, `A + B` → the element `w` that maximises
 
    ```
    cos(w, A + B) − hub_penalty·hub(w) + novelty_bonus·[w's word family undiscovered]
@@ -274,7 +296,9 @@ Save folders when running from source or opening the portable `.love` with LOVE:
 - Windows: `%APPDATA%\LOVE\bloomcraft\`
 - Linux: `~/.local/share/love/bloomcraft/`
 
-Normal/hard progress is in `garden.sav` / `garden-hard.sav`; preferences are in `settings.sav`.
+Normal/hard progress is in `garden.sav` / `garden-hard.sav`; ANTI uses `garden-anti.sav` and
+`garden-anti-hard.sav`. The last toggle combination is in `mode.sav`; shared preferences are in
+`settings.sav`. Existing normal/hard saves and the legacy hard-mode preference still load.
 LOVE uses a different location for a bundled macOS application:
 `~/Library/Application Support/bloomcraft/` (without the `LOVE/` parent). To move your
 existing source/portable garden to the bundled app, close both games and copy the contents
@@ -293,7 +317,9 @@ python3 -m unittest tools.test_package_game -v
 The release regressions additionally cover modal input isolation, safe reset/cancel,
 settings persistence, failed writes/retries, corrupted-save recovery, pending merges, bounded
 search, drag cancellation, UI scaling, quest card placement and minimizing, and toolbar/help
-layout at 960 x 600 and 1360 x 840. They render
+layout at 960 x 600 and 1360 x 840. Anti regressions compare inversion against exhaustive
+scoring, cover zero-vector/tie handling, all four save combinations, failed switches, quest
+replay and last-pair rescue, and render both Anti layouts at both sizes. They render
 `release-*.png` screenshots to the test save directory for visual inspection.
 The browser candidate was also manually verified for drag-and-drop crafting, IndexedDB
 sync, reload followed by planting a restored discovery, and a visible storage-failure/retry

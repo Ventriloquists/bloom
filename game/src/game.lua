@@ -163,9 +163,9 @@ end
 
 -- State -----------------------------------------------------------------------------------
 
-local function freshGarden(hard)
+local function freshGarden(hard, anti)
   local garden = { discovered = {}, known = {}, recipes = {}, firstFrom = {}, muted = Sound.muted, sort = "time",
-    questsDone = 0, hard = hard or nil, recent = hard and {} or nil }
+    questsDone = 0, hard = hard or nil, anti = anti or nil, recent = hard and {} or nil }
   for id = 1, config.start_count do
     garden.discovered[#garden.discovered + 1] = id
     garden.known[id] = true
@@ -416,6 +416,8 @@ buttons = function()
     { key = "reset", label = t("btn_reset"), fill = theme.pink },
     { key = "mode", label = G.garden.hard and t("btn_mode_hard") or t("btn_mode_normal"),
       fill = G.garden.hard and theme.violet or theme.white },
+    { key = "anti", label = G.garden.anti and t("btn_anti_on") or t("btn_anti_off"),
+      fill = G.garden.anti and theme.ink or theme.white },
     { key = "help", label = t("btn_help"), fill = theme.yellow },
   }
   local x, row = 28, 0
@@ -548,7 +550,7 @@ local function finishMerge(m)
   local result = G.garden.recipes[key]
   if not result then
     local requireNew = G.untried == 1 and #G.garden.discovered < G.brain.count
-    result = G.brain:combine(ia, ib, function(w) return G.garden.known[w] end, requireNew)
+    result = G.brain:combine(ia, ib, function(w) return G.garden.known[w] end, requireNew, G.garden.anti)
     G.garden.recipes[key] = result
     G.untried = G.untried - 1
     G.recipeVersion = G.recipeVersion + 1
@@ -596,7 +598,7 @@ end
 
 local function doReset()
   local hard = G.garden.hard
-  local fresh = freshGarden(hard)
+  local fresh = freshGarden(hard, G.garden.anti)
   local ok, err = Save.write(fresh, G.brain)
   if not ok then saveFailed(err); return end
   G.garden = fresh
@@ -634,8 +636,9 @@ local function pressButton(key)
     Game.cancelDrag()
     G.dialog = { kind = "reset", selected = 1 }
   elseif key == "mode" then
-    Game.setHard(not G.garden.hard)
-    Sound.play("bloom", G.garden.hard and 0.8 or 1.1)
+    if Game.setHard(not G.garden.hard) then Sound.play("bloom", G.garden.hard and 0.8 or 1.1) end
+  elseif key == "anti" then
+    if Game.setAnti(not G.garden.anti) then Sound.play("bloom", G.garden.anti and 0.7 or 1.1) end
   elseif key == "help" then
     Game.openHelp()
   end
@@ -643,15 +646,17 @@ end
 
 -- Public API ------------------------------------------------------------------------------
 
--- Loads the normal or hard-mode garden (`hard` nil = whichever was played last).
-function Game.init(brain, hard)
+-- With no explicit flags, reopen whichever of the four gardens was played last.
+function Game.init(brain, hard, anti)
   if hard == nil then
-    local err
-    hard, err = Save.readHard()
-    assert(not err, t("save_load_failed", { detail = tostring(err) }))
+    local mode, err = Save.readMode()
+    assert(mode, t("save_load_failed", { detail = tostring(err) }))
+    hard, anti = mode.hard, mode.anti
   end
   local settings, settingsErr, settingsRecovered = Settings.read()
   assert(settings, t("save_load_failed", { detail = tostring(settingsErr) }))
+  local saved, err, recovered = Save.read(brain, hard, anti)
+  assert(not err, t("save_load_failed", { detail = tostring(err) }))
   G = {
     brain = brain, settings = settings, time = 0, items = {}, merges = {}, banners = {},
     widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
@@ -661,8 +666,6 @@ function Game.init(brain, hard)
     saveTimer = nil, hoverTime = 0, hoverKey = nil, lastClick = { t = -1 },
   }
   Petals.reducedMotion = settings.reducedMotion
-  local saved, err, recovered = Save.read(brain, hard)
-  assert(not err, t("save_load_failed", { detail = tostring(err) }))
   if recovered or settingsRecovered then G.saveNotice = t("save_recovered"); print(G.saveNotice) end
   if saved then
     G.garden = saved
@@ -696,7 +699,7 @@ function Game.init(brain, hard)
       if known[it.id] then clampItem(newItem(it.id, it.x, it.y, false)) end
     end
   else
-    G.garden = freshGarden(hard)
+    G.garden = freshGarden(hard, anti)
   end
   syncRecent()
   G.garden.questsDone = G.garden.questsDone or 0
@@ -708,23 +711,37 @@ function Game.init(brain, hard)
   return G
 end
 
--- Switches between the normal and hard-mode gardens, each with its own save.
-function Game.setHard(hard)
-  hard = hard and true or false
-  if (G.garden.hard or false) == hard then return end
+function Game.modeName()
+  if G.garden.anti then return t(G.garden.hard and "mode_anti_hard" or "mode_anti") end
+  return t(G.garden.hard and "btn_mode_hard" or "btn_mode_normal")
+end
+
+local function setMode(hard, anti)
+  hard, anti = not not hard, not not anti
+  if (G.garden.hard or false) == hard and (G.garden.anti or false) == anti then return end
   Game.cancelDrag()
   if not Game.save() then return false end
-  local ok, err = Save.writeHard(hard)
-  if not ok then saveFailed(err); return false end
+  local _, err = Save.read(G.brain, hard, anti)
+  local ok
+  if not err then ok, err = Save.writeMode(hard, anti) end
+  if not ok then
+    G.toast = { text = t("mode_switch_failed"), t = 0 }
+    print(t("save_error_detail", { detail = tostring(err) }))
+    return false
+  end
   local keep = { iconCache = G.iconCache, atlas = G.atlas, widthCache = G.widthCache,
     truncCache = G.truncCache, kinCache = G.kinCache, time = G.time }
   local muted = Sound.muted
-  Game.init(G.brain, hard)
+  Game.init(G.brain, hard, anti)
   for k, v in pairs(keep) do G[k] = v end
   Sound.muted, G.garden.muted = muted, muted
-  G.toast = { text = hard and t("toast_hard_on", { n = config.hard.window }) or t("toast_hard_off"), t = 0 }
+  local rule = anti and t("toast_anti_rule") or t("toast_normal_rule")
+  G.toast = { text = t("toast_mode", { mode = Game.modeName(), rule = rule }), t = 0 }
   return true
 end
+
+function Game.setHard(hard) return setMode(hard, G.garden.anti) end
+function Game.setAnti(anti) return setMode(G.garden.hard, anti) end
 
 function Game.state() return G end
 function Game.buttons() return buttons() end
@@ -789,7 +806,7 @@ end
 function Game.dialogSpec()
   if G.dialog.kind == "reset" then
     return { title = t("reset_title"), body = t("reset_body", {
-      mode = G.garden.hard and t("btn_mode_hard") or t("btn_mode_normal"),
+      mode = Game.modeName(),
       n = #G.garden.discovered, quests = G.garden.questsDone,
     }), buttons = {
       { key = "close", label = t("btn_cancel") },
@@ -1285,10 +1302,12 @@ local function drawBackground(W, H, cw)
 end
 
 local function drawHeader()
-  theme.shadowText(t("title"), theme.fonts.hero, 30, 18, theme.pink, 5)
-  local hard = G.garden.hard
-  local sub = hard and t("subtitle_hard", { n = config.hard.window }) or t("subtitle")
-  local fill = hard and theme.violet or theme.yellow
+  local hard, anti = G.garden.hard, G.garden.anti
+  theme.shadowText(t(anti and "title_anti" or "title"), anti and theme.fonts.banner or theme.fonts.hero,
+    30, anti and 30 or 18, anti and theme.sky or theme.pink, 5)
+  local key = anti and (hard and "subtitle_anti_hard" or "subtitle_anti") or (hard and "subtitle_hard" or "subtitle")
+  local sub = t(key, { n = config.hard.window })
+  local fill = anti and theme.ink or (hard and theme.violet or theme.yellow)
   lg.setFont(theme.fonts.body)
   local sw = theme.fonts.body:getWidth(sub) + 20
   lg.push()

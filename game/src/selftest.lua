@@ -320,7 +320,7 @@ local function testHard(brain, check)
   local window = config.hard.window
   Save.erase(true)
   Save.erase()
-  Save.writeHard(false)
+  Save.writeMode(false)
   Game.init(brain, true)
   local G = Game.state()
   local seeds = config.start_count
@@ -493,7 +493,7 @@ local function testHard(brain, check)
   end
   Game.mousepressed(x + 10, love.graphics.getHeight() - 45, 1)
   G = Game.state()
-  local hardOn = G.garden.hard and #G.garden.discovered == seeds and Save.readHard()
+  local hardOn = G.garden.hard and #G.garden.discovered == seeds and Save.readMode().hard
   Game.combineIds(1, 1)
   Game.combineIds(2, 3)
   local hardCount, hardRecent = #G.garden.discovered, table.concat(G.garden.recent, ",")
@@ -504,14 +504,15 @@ local function testHard(brain, check)
   Game.setHard(false)
   G = Game.state()
   check("test_hard_modes", hardOn and hardKept and not G.garden.hard and #G.garden.discovered == normalCount
-    and not Save.readHard(), tostring(hardOn) .. "/" .. tostring(hardKept))
+    and not Save.readMode().hard, tostring(hardOn) .. "/" .. tostring(hardKept))
   Save.erase(true)
   Save.erase()
-  Save.writeHard(false)
+  Save.writeMode(false)
 end
 
 function SelfTest.run(brain)
   assert(require("src.storage").erase("settings.sav"))
+  assert(Save.writeMode(false))
   local passed, failed = 0, 0
   local function check(key, ok, detail)
     if ok then
@@ -720,6 +721,7 @@ function SelfTest.run(brain)
   testProgress(brain, check)
   testQuest(brain, check)
   testHard(brain, check)
+  require("src.anti_test").run(brain, check)
 
   -- Milestones, rarity feedback, known-result feedback, stats and keyboard planting.
   Game.init(brain)

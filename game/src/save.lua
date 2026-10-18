@@ -10,7 +10,10 @@ local function split(line)
   return out
 end
 
-local function fileFor(hard) return hard and config.hard_save_file or config.save_file end
+local function fileFor(hard, anti)
+  if anti then return hard and config.anti_hard_save_file or config.anti_save_file end
+  return hard and config.hard_save_file or config.save_file
+end
 
 function Save.write(state, brain)
   local lines = { "V\t1" }
@@ -37,14 +40,14 @@ function Save.write(state, brain)
   lines[#lines + 1] = "N\t" .. (state.questsDone or 0)
   lines[#lines + 1] = "M\t" .. (state.muted and "1" or "0")
   lines[#lines + 1] = "S\t" .. (state.sort or "time")
-  return Storage.write(fileFor(state.hard), table.concat(lines, "\n") .. "\n")
+  return Storage.write(fileFor(state.hard, state.anti), table.concat(lines, "\n") .. "\n")
 end
 
--- Reads the normal garden, or the hard-mode garden when `hard` is set.
-function Save.read(brain, hard)
+-- Each combination of hard and anti flags has its own garden.
+function Save.read(brain, hard, anti)
   local state = { discovered = {}, recipes = {}, firstFrom = {}, items = {}, recent = {}, muted = false,
-    sort = "time", questsDone = 0, hard = hard or nil }
-  local file = fileFor(hard)
+    sort = "time", questsDone = 0, hard = hard or nil, anti = anti or nil }
+  local file = fileFor(hard, anti)
   local data, err, recovered = Storage.read(file)
   if not data then return nil, err end
   if not data:match("^V\t1\n") then return nil, "unsupported garden format: " .. file end
@@ -95,18 +98,22 @@ function Save.read(brain, hard)
   return state, nil, recovered
 end
 
-function Save.erase(hard)
-  return Storage.erase(fileFor(hard))
+function Save.erase(hard, anti)
+  return Storage.erase(fileFor(hard, anti))
 end
 
--- Which garden (normal or hard) was played last.
-function Save.readHard()
+function Save.readMode()
   local data, err = Storage.read(config.mode_file)
   if err then return nil, err end
-  return data == "hard\n"
+  if not data then return { hard = false, anti = false } end
+  if data == "hard\n" then return { hard = true, anti = false } end
+  if data == "anti\n" then return { hard = false, anti = true } end
+  if data == "anti-hard\n" then return { hard = true, anti = true } end
+  return nil, "unsupported garden mode: " .. config.mode_file
 end
 
-function Save.writeHard(hard)
+function Save.writeMode(hard, anti)
+  if anti then return Storage.write(config.mode_file, hard and "anti-hard\n" or "anti\n") end
   if hard then
     return Storage.write(config.mode_file, "hard\n")
   else
