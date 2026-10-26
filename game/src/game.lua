@@ -945,6 +945,7 @@ end
 
 function Game.update(dt)
   G.time = G.time + dt
+  G.frameDt = dt
   if syncScale() then
     for _, it in ipairs(G.items) do clampItem(it) end
   end
@@ -1410,7 +1411,7 @@ local function drawQuest()
   local fill = theme[def.color] or theme.pink
   local wl = t("warmth_" .. def.key)
   local lw = theme.fonts.sticker:getWidth(wl) + 14
-  G.questFrac = lerp(G.questFrac or frac, frac, 0.12)
+  G.questFrac = lerp(G.questFrac or frac, frac, 1 - math.exp(-7.7 * (G.frameDt or 1 / 60)))
   local style = Flower.styleFor(G.brain, q.target)
   local heading = theme.fonts.heading
 
@@ -1516,7 +1517,7 @@ local function drawSidebar()
   if pbw > 30 then
     theme.card(pbx, pby, pbw, 14, theme.white, { shadow = 0, radius = 7, border = 2 })
     local frac = clamp((n - prev) / math.max(1, goal - prev), 0, 1)
-    G.barFrac = lerp(G.barFrac or frac, frac, 0.15)
+    G.barFrac = lerp(G.barFrac or frac, frac, 1 - math.exp(-9.75 * (G.frameDt or 1 / 60)))
     theme.color(theme.pink)
     lg.rectangle("fill", pbx + 2, pby + 2, math.max(0, (pbw - 4) * G.barFrac), 10, 5, 5)
     theme.color(theme.ink)

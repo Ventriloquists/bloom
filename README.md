@@ -224,6 +224,7 @@ Fonts: Archivo Black and Space Mono (SIL Open Font License, see `game/assets/fon
 ## Release candidates
 
 The build script produces local files only. It never uploads or publishes a release.
+The GitHub Actions workflow below publishes the browser build separately.
 
 ### Downloadable desktop build
 
@@ -281,6 +282,20 @@ dependency, not shipped as a browser Node module). Its UUID v4 call does not use
 v3/v5/v6 buffer APIs, but upgrading the runtime/toolchain remains a pre-release maintenance
 item. Browser audio/performance and persistence need testing across the browsers you support;
 this is an experimental candidate, not a claim of full desktop parity.
+
+### Automated web publishing
+
+[Publish Web](.github/workflows/web.yml) runs on pushes to `main` and can also be started
+manually from the Actions tab with `main` selected. It uses
+[Systemcluster/actions](https://github.com/Systemcluster/actions) for Node.js setup
+(`setup-node-v0`) and branch publishing (`release-branch-v0`).
+
+The workflow installs locked dependencies with `npm ci`, runs the packaging tests, and builds
+the browser version. Only the contents of `dist/web` are published to the root of the `web`
+branch, which is created if needed. Old generated files are removed on each publish, while
+branch history is retained. Publishing uses the built-in `GITHUB_TOKEN` with `contents: write`;
+no extra secret is required. Deployments are serialized, and pushes to `web` do not trigger
+another build. This publishes a branch only; static hosting must be configured separately.
 
 ### Save safety and recovery
 

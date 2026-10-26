@@ -6,7 +6,8 @@
   <meta name="description" content="Grow a universe from five seeds. A botanical discovery game with 20,032 blooms, quests, hard mode, and Anti-Bloomcraft vector inversion.">
   <title>Bloomcraft - Grow something unexpected</title>
   <style>
-    :root { color-scheme: light; font-family: ui-monospace, monospace; color: #1a1424; background: #fff5e0; }
+    :root { --header-h: 80px; --stage-h: calc(100vh - 2 * var(--header-h)); color-scheme: light; font-family: ui-monospace, monospace; color: #1a1424; background: #fff5e0; }
+    @supports (height: 100dvh) { :root { --stage-h: calc(100dvh - 2 * var(--header-h)); } }
     * { box-sizing: border-box; }
     body { margin: 0; }
     header, footer { max-width: 1360px; margin: auto; padding: 16px 24px; }
@@ -16,11 +17,14 @@
     button, a { color: inherit; }
     button { font: bold 14px ui-monospace, monospace; border: 3px solid #1a1424; background: #ffca3d; border-radius: 10px; padding: 12px 20px; cursor: pointer; box-shadow: 3px 3px #1a1424; }
     button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 4px solid #7b2bbf; outline-offset: 4px; }
-    #stage { max-width: 1360px; margin: auto; position: relative; background: #1a1424; border: 3px solid #1a1424; }
-    canvas { display: block; width: 100%; height: auto; }
-    #launch { padding: 60px 24px; text-align: center; background: #fff5e0; }
+    #stage { width: 100%; max-width: min(1360px, 100vw); height: max(240px, var(--stage-h)); max-height: 100vh; margin: auto; position: relative; overflow: hidden; background: #1a1424; border: 3px solid #1a1424; }
+    canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    canvas:fullscreen { width: 100vw; height: 100vh; }
+    #launch { position: absolute; inset: 0; z-index: 1; overflow: auto; padding: 60px 24px; text-align: center; background: #fff5e0; }
     #status { white-space: pre-wrap; }
-    #canvas[hidden], #launch[hidden] { display: none; }
+    #launch[hidden] { display: none; }
+    /* Keep the hidden canvas laid out so the runtime sizes the game to it. */
+    #canvas[hidden] { display: block; visibility: hidden; }
     footer { font-size: 13px; }
     .note { color: #5b5266; }
     .error { color: #a40030; font-weight: bold; }
@@ -63,6 +67,24 @@
     let started = false;
     let syncing = false;
     const saveStatus = document.getElementById("save-status");
+    const header = document.querySelector("header");
+    const stage = document.getElementById("stage");
+    function syncHeaderHeight() {
+      document.documentElement.style.setProperty("--header-h", header.offsetHeight + "px");
+    }
+    syncHeaderHeight();
+    let resizeQueued = false;
+    // SDL resizes the game to the canvas CSS size when the window fires "resize".
+    function notifyResize() {
+      if (resizeQueued) return;
+      resizeQueued = true;
+      requestAnimationFrame(() => {
+        resizeQueued = false;
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+    new ResizeObserver(syncHeaderHeight).observe(header);
+    new ResizeObserver(() => { if (started) notifyResize(); }).observe(stage);
     function syncProgress() {
       if (syncing || !Module.syncFilesystem) return;
       syncing = true;
@@ -105,6 +127,7 @@
         document.getElementById("launch").hidden = true;
         canvas.hidden = false;
         fullscreen.disabled = false;
+        notifyResize();
         canvas.focus();
       }]
     };
