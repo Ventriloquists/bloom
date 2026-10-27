@@ -17,6 +17,10 @@ class PackagingTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertTrue(REQUIRED <= names)
                 self.assertIn("licenses/SCOWL-Copyright.txt", names)
+                self.assertIn("licenses/french-NOTICE.txt", names)
+                for notice in ("german-NOTICE.txt", "german-GPL-2.0.txt", "german-GPL-3.0.txt",
+                               "spanish-NOTICE.txt", "spanish-LICENSE.txt"):
+                    self.assertIn("licenses/" + notice, names)
                 self.assertIn("assets/fonts/OFL-ArchivoBlack.txt", names)
                 self.assertIn("assets/fonts/OFL-SpaceMono.txt", names)
                 self.assertIn("licenses/wordfreq-LICENSE.txt", names)

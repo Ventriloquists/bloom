@@ -14,6 +14,48 @@ local SelfTest = {}
 
 local function info(text) print(t("test_info", { text = text })) end
 
+local function testVocabularyFiltering(brain, check)
+  local valid = true
+  for _, name in ipairs({ "Feu", "Oui", "Menschen", "Frauen", "Vier", "Bueno", "Dato", "Duro" }) do
+    valid = valid and brain:find(name) == nil
+  end
+  for _, name in ipairs({ "Air", "Chat", "Pain", "Chef", "Menu", "Sushi", "Parfait", "Loin", "Tableau",
+    "Llama", "Leer", "Welt", "Gratis", "Gift", "Kind", "Pie", "Wind" }) do
+    valid = valid and brain:find(name) ~= nil
+  end
+  check("test_foreign_filter", valid)
+  local fire = brain:find("Fire")
+  local result = brain:combine(fire, fire, function(id) return id <= config.start_count end)
+  check("test_fire_self", result ~= fire and brain:name(result) ~= "Feu", brain:name(result))
+  info(t("test_combo", { a = "Fire", b = "Fire", r = brain:name(result) }))
+
+  local fixture = table.concat({
+    "V\t1", "D\tFire", "D\tWater", "D\tSteam", "D\tFeu", "D\tOui", "D\tMenschen", "D\tBueno",
+    "R\tFire\tFire\tFeu", "R\tFire\tWater\tSteam", "R\tFeu\tWater\tSteam",
+    "R\tWater\tWater\tBueno", "R\tWind\tWind\tMenschen", "R\tMenschen\tFire\tSteam",
+    "F\tFeu\tFire\tFire", "F\tSteam\tFire\tWater",
+    "C\tFeu\t100\t100", "C\tSteam\t200\t200", "W\tFeu", "W\tFire",
+    "C\tMenschen\t100\t100", "C\tBueno\t100\t100", "W\tMenschen", "W\tBueno",
+  }, "\n") .. "\n"
+  local modes = {
+    { false, false, config.save_file, "Feu" }, { true, false, config.hard_save_file, "Menschen" },
+    { false, true, config.anti_save_file, "Bueno" }, { true, true, config.anti_hard_save_file, "Vier" },
+  }
+  for _, mode in ipairs(modes) do
+    assert(Save.erase(mode[1], mode[2]))
+    assert(require("src.storage").write(mode[3], fixture .. "Q\t" .. mode[4] .. "\t2\t1\t0\n"))
+    local saved = assert(Save.read(brain, mode[1], mode[2]))
+    local steam, water = brain:find("Steam"), brain:find("Water")
+    local recipeCount = 0
+    for _ in pairs(saved.recipes) do recipeCount = recipeCount + 1 end
+    check("test_filtered_save", #saved.discovered == 3 and recipeCount == 1
+      and saved.recipes[Brain.key(fire, water)] == steam
+      and saved.firstFrom[steam][1] == fire and #saved.items == 1 and saved.items[1].id == steam
+      and #saved.recent == 1 and saved.recent[1] == fire and saved.quest == nil, mode[3])
+    assert(Save.erase(mode[1], mode[2]))
+  end
+end
+
 local function dragFromVault(brain, sourceId, targetItem, mouse)
   local G = Game.state()
   local W, H = love.graphics.getDimensions()
@@ -164,6 +206,177 @@ local function renderTo(filename)
   Game.draw()
   lg.pop()
   if filename then canvas:newImageData():encode("png", filename) end
+  return canvas
+end
+
+local function testWordProgress(brain, check)
+  local modes = { { false, false }, { true, false }, { false, true }, { true, true } }
+  for _, mode in ipairs(modes) do assert(Save.erase(mode[1], mode[2])) end
+  local G = Game.init(brain, false, false)
+  local seedsNew = true
+  for id = 1, config.start_count do seedsNew = seedsNew and Game.stats(id).isNew end
+  check("test_new_seeds", seedsNew)
+  local result = Game.combineIds(1, 2)
+  check("test_new_result", Game.stats(result).isNew and not Game.stats(1).isNew
+    and not Game.stats(2).isNew)
+  G.search, G.layoutDirty = brain:name(result), true
+  local planted = Game.plantTopMatch()
+  check("test_new_plant", planted and planted.id == result and Game.stats(result).isNew)
+
+  local realGetPosition = love.mouse.getPosition
+  local mouse = { 0, 0 }
+  love.mouse.getPosition = function() return mouse[1], mouse[2] end
+  local ok, err = pcall(function()
+    G.items = {}
+    G.search, G.layoutDirty = brain:name(result), true
+    Game.update(1 / 60)
+    local target = Game.spawn(3, 300, 400)
+    local sx, sy = dragFromVault(brain, result, target, mouse)
+    assert(sx, t("test_drag_grab"))
+    assert(Game.stats(result).isNew)
+    Game.keypressed("escape")
+    assert(not G.drag and Game.stats(result).isNew)
+    G.search, G.layoutDirty = brain:name(result), true
+    Game.update(1 / 60)
+    assert(G.hoverKey == result and Game.stats(result).isNew)
+    Game.mousepressed(sx, sy, 1)
+    Game.mousereleased(sx, sy, 1)
+    assert(Game.stats(result).isNew)
+    local item = G.items[#G.items]
+    local x, y = item.x * theme.scale, item.y * theme.scale
+    local before = #G.items
+    Game.mousepressed(x, y, 1)
+    Game.mousereleased(x, y, 1)
+    Game.mousepressed(x, y, 1)
+    Game.mousereleased(x, y, 1)
+    assert(#G.items == before + 1 and Game.stats(result).isNew)
+    local clone = G.items[#G.items]
+    Game.mousepressed(clone.x * theme.scale, clone.y * theme.scale, 2)
+    assert(#G.items == before and Game.stats(result).isNew)
+    item.merging, target.merging = true, true
+    G.merges = { { a = item, b = target, t = 0, mx = 300, my = 400,
+      ax = item.x, ay = item.y, bx = target.x, by = target.y } }
+    assert(Game.stats(result).isNew)
+    Game.update(0.2)
+    assert(not Game.stats(result).isNew and not Game.stats(3).isNew)
+  end)
+  love.mouse.getPosition = realGetPosition
+  check("test_new_interactions", ok, err)
+  Game.combineIds(1, 2)
+  check("test_new_regrown", not Game.stats(result).isNew)
+  Game.combineIds(4, 4)
+  local selfStats = Game.stats(4)
+  check("test_new_self", not selfStats.isNew and selfStats.uses == 1 and selfStats.partners == 0)
+  assert(Game.save())
+  G = Game.init(brain, false, false)
+  check("test_new_reload", not Game.stats(result).isNew and not Game.stats(4).isNew
+    and Game.stats(5).isNew)
+
+  assert(Save.erase())
+  G = Game.init(brain, false, false)
+  for id = config.start_count + 1, 13 do
+    G.garden.discovered[#G.garden.discovered + 1], G.garden.known[id] = id, true
+  end
+  assert(Game.save())
+  G = Game.init(brain, false, false)
+  Game.combineIds(1, 1)
+  for partner = 2, 10 do Game.combineIds(1, partner) end
+  local stats = Game.stats(1)
+  check("test_golden_nine", stats.partners == 9 and stats.uses == 10 and not stats.golden)
+  for _ = 1, 12 do Game.combineIds(10, 1) end
+  Game.combineIds(1, 1)
+  stats = Game.stats(1)
+  check("test_golden_repeats", stats.partners == 9 and stats.uses == 10 and not stats.golden
+    and Game.stats(10).partners == 1)
+
+  local function renderProgress(filename)
+    G.items, G.banners, G.floaters, G.flash, G.rings, G.shake, Petals.list = {}, {}, {}, {}, {}, 0, {}
+    G.search, G.layoutDirty = brain:name(1), true
+    Game.spawn(1, 250, 400).born = -10
+    Game.spawn(13, 480, 400).born = -10
+    Game.update(1 / 60)
+    local realCard, realPrint = theme.card, love.graphics.print
+    local gold, new, wilting = 0, 0, 0
+    theme.card = function(x, y, w, h, fill, opts)
+      if fill == theme.gold and opts and opts.borderColor == nil then gold = gold + 1 end
+      return realCard(x, y, w, h, fill, opts)
+    end
+    love.graphics.print = function(text, ...)
+      if text == t("sticker_new") then new = new + 1 end
+      if text == t("sticker_new_wilting") then wilting = wilting + 1 end
+      return realPrint(text, ...)
+    end
+    local rendered, canvas = pcall(renderTo, filename)
+    theme.card, love.graphics.print = realCard, realPrint
+    assert(rendered, canvas)
+    return gold, new, wilting, canvas
+  end
+  local gold = renderProgress()
+  check("test_golden_render_nine", gold == 0)
+  Game.combineIds(11, 1)
+  stats = Game.stats(1)
+  check("test_golden_ten", stats.partners == 10 and stats.golden and not stats.isNew
+    and Game.stats(11).partners == 1)
+  local new
+  gold, new = renderProgress("word-progress.png")
+  check("test_golden_render", gold == 2 and new >= 1, gold .. "/" .. new)
+  G.settings.reducedMotion = true
+  gold, new = renderProgress("word-progress-reduced.png")
+  check("test_golden_render", gold == 2 and new >= 1, gold .. "/" .. new)
+  local function goldenPixels()
+    local image = renderTo():newImageData()
+    local scale = theme.scale * love.graphics.getDPIScale()
+    local item = G.items[1]
+    local crop = love.image.newImageData(math.floor(item.w * scale), math.floor(item.h * scale))
+    crop:paste(image, 0, 0, math.floor((item.x - item.w / 2) * scale),
+      math.floor((item.y - item.h / 2) * scale), crop:getDimensions())
+    return crop:getString()
+  end
+  local still = goldenPixels()
+  G.time = G.time + 1
+  check("test_golden_motion", goldenPixels() == still)
+  G.settings.reducedMotion = false
+  Game.combineIds(1, 12)
+  check("test_golden_more", Game.stats(1).partners == 11 and Game.stats(1).golden)
+  assert(Game.save())
+  G = Game.init(brain, false, false)
+  check("test_golden_reload", Game.stats(1).partners == 11 and Game.stats(1).golden
+    and Game.stats(13).isNew)
+
+  local saved = assert(Save.read(brain))
+  for i = 2, #modes do
+    local hard, anti = modes[i][1], modes[i][2]
+    G = Game.init(brain, hard, anti)
+    check("test_word_modes", Game.stats(1).isNew and Game.stats(1).partners == 0
+      and not Game.stats(1).golden)
+    saved.hard, saved.anti, saved.recent = hard, anti, { 13 }
+    for id = 2, 12 do saved.recent[#saved.recent + 1] = id end
+    assert(Save.write(saved, brain))
+    G = Game.init(brain, hard, anti)
+    check("test_golden_reload", Game.stats(1).partners == 11 and Game.stats(1).golden
+      and Game.stats(13).isNew)
+    if hard then
+      local wilting
+      gold, new, wilting = renderProgress()
+      check("test_new_wilting", gold == 2 and wilting >= 1 and not Game.usable(1))
+    end
+  end
+
+  G = Game.init(brain, false, false)
+  for _, button in ipairs(Game.buttons()) do
+    if button.key == "reset" then
+      Game.mousepressed((button.x + 5) * theme.scale, (button.y + 5) * theme.scale, 1)
+      break
+    end
+  end
+  Game.keypressed("tab")
+  Game.keypressed("return")
+  stats = Game.stats(1)
+  check("test_word_reset", stats.isNew and stats.partners == 0 and not stats.golden)
+  G = Game.init(brain, false, false)
+  stats = Game.stats(1)
+  check("test_word_reset", stats.isNew and stats.partners == 0 and not stats.golden)
+  for _, mode in ipairs(modes) do assert(Save.erase(mode[1], mode[2])) end
 end
 
 local function testQuest(brain, check)
@@ -425,7 +638,7 @@ local function testHard(brain, check)
   for _ in pairs(G.garden.recipes) do recipesAfter = recipesAfter + 1 end
   check("test_hard_refuse", ok and recipesAfter == recipesBefore and G.toast
     and G.toast.text == t("toast_wilted", { n = window }), err)
-  G.banners, G.floaters, G.newSet, G.flash = {}, {}, {}, {}
+  G.banners, G.floaters, G.flash = {}, {}, {}
   for i = #Petals.list, 1, -1 do
     if not Petals.list[i].ambient then table.remove(Petals.list, i) end
   end
@@ -526,6 +739,7 @@ function SelfTest.run(brain)
 
   check("test_vocab", brain.count > 1000 and #brain.names == brain.count, brain.count)
   check("test_recipes", #brain.warnings == 0 and #brain.overrideList >= 2, table.concat(brain.warnings, "; "))
+  testVocabularyFiltering(brain, check)
 
   local strings = require("strings." .. config.language)
   local missing = {}
@@ -719,6 +933,7 @@ function SelfTest.run(brain)
   Save.erase()
 
   testProgress(brain, check)
+  testWordProgress(brain, check)
   testQuest(brain, check)
   testHard(brain, check)
   require("src.anti_test").run(brain, check)
@@ -816,8 +1031,6 @@ function SelfTest.setupShot(brain)
     if #G.garden.discovered > count then break end
   end
   if #G.garden.discovered == count then return end
-  local r = G.garden.discovered[#G.garden.discovered]
-  G.newSet = { [r] = true }
   G.layoutDirty = true
   for i = #Petals.list, 1, -1 do
     if not Petals.list[i].ambient then table.remove(Petals.list, i) end

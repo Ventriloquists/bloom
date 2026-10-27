@@ -1,0 +1,167 @@
+# Reviewed French/German/Spanish-dominant candidates, not a ban on shared spellings or loanwords.
+# Exclusions remain explicit even if frequency estimates change. See README.md.
+word	decision	reason
+aider	keep	English noun for someone who aids.
+ail	keep	English verb meaning to trouble or be unwell.
+alger	keep	Proper name, including the author Horatio Alger.
+aliment	keep	English noun for nourishment.
+ambiance	keep	Established English loanword for atmosphere.
+appel	keep	Proper surname.
+argent	keep	English heraldic term for silver.
+avis	keep	Proper name and brand.
+banc	keep	Established legal term used in en banc.
+brut	keep	Established English wine term.
+chez	keep	Established loanword used for someone's home or establishment.
+choc	keep	English colloquial form of chocolate.
+cru	keep	Established English wine term.
+difficile	exclude	French difficult; isolated specialist borrowing is not a useful English bloom.
+dit	keep	English noun for the short Morse-code signal.
+domaine	keep	Established English wine-estate term.
+domicile	keep	English noun and verb concerning residence.
+donne	keep	Proper surname, including the poet John Donne.
+donner	keep	Proper name, including Donner Pass.
+droit	exclude	French right or law dominates an obscure English legal borrowing.
+environ	keep	English verb meaning to surround.
+facile	keep	English adjective meaning superficially easy.
+feu	exclude	French fire dominates the obscure Scots land-tenure sense.
+fils	keep	English currency term for a subdivision of several dinars.
+forme	exclude	French form dominates the specialist English printing variant.
+fou	exclude	French mad dominates an obscure Scots adjective.
+gand	keep	Proper surname and place name.
+gauche	keep	Established English adjective meaning socially awkward.
+gens	keep	English historical term for a Roman clan.
+gris	exclude	French and Spanish grey; normally only part of borrowed wine names in English.
+gros	exclude	French big dominates historical specialist English senses.
+installer	keep	English noun for a person or program that installs.
+langue	exclude	French language dominates a specialist linguistic borrowing.
+lille	keep	Proper place name.
+lire	keep	English plural of the currency lira.
+livre	exclude	French book dominates the historical currency sense.
+loin	keep	English anatomical and culinary noun.
+macron	keep	English diacritic name and proper surname.
+marque	keep	Established English term for a brand.
+milieu	keep	Established English term for surroundings or social setting.
+mise	keep	Established culinary borrowing, including mise en place.
+moderne	exclude	French modern dominates a specialist style label.
+nous	keep	English noun for intelligence or practical sense.
+objet	exclude	French object; usually part of a longer borrowed phrase in English.
+oui	exclude	French yes rather than an English concept.
+parfait	keep	Established English dessert name.
+pis	exclude	French worse dominates rare English inflected or dialect forms.
+placer	keep	English mining term for a sedimentary mineral deposit.
+plage	keep	English astronomy term for a bright region of the Sun.
+pratique	keep	English maritime term for permission to enter a port.
+prise	keep	English regional spelling of pry.
+quant	keep	English noun for a quantitative analyst.
+quatre	exclude	French four rather than a standalone English concept.
+rencontre	exclude	French encounter dominates an archaic English borrowing.
+revers	exclude	French reverse or setback dominates a specialist clothing term.
+signer	keep	English noun for someone who signs.
+sortie	keep	Established English military term.
+sud	exclude	French south dominates dialect or abbreviated English uses.
+surtout	exclude	French especially dominates an obsolete coat name.
+tableau	keep	Established English term for a scene or arrangement.
+taille	exclude	French size dominates historical tax and music senses.
+titre	keep	Established English laboratory term.
+toile	keep	Established English fabric and garment-making term.
+travail	keep	English noun and verb for painful effort.
+vide	exclude	Latin or French reference form rather than an English game concept.
+viol	keep	English name for a family of string instruments.
+vive	exclude	French long live dominates obsolete English uses.
+voiture	exclude	French car dominates an obsolete carriage borrowing.
+# Additional German/Spanish flags; shared spellings have one global vocabulary decision.
+ambos	keep	English plural of ambo, a raised pulpit.
+amigo	keep	Established English loanword for a friend.
+anonym	keep	English noun for an anonymous person or pseudonym.
+antes	keep	English plural of the gaming stake ante.
+baum	keep	Proper surname, including the author L. Frank Baum.
+bola	keep	Established English name for a throwing weapon.
+breve	keep	English name for a diacritic or musical note.
+bueno	exclude	Spanish good or an interjection rather than a standalone English concept.
+bund	keep	English term for an embankment or political league.
+burg	keep	English colloquial noun for a town.
+campo	keep	Established English geographical term for South American grassland.
+carne	keep	Proper surname in the English source dictionary.
+cine	keep	English adjective relating to motion pictures.
+claro	keep	English cigar term for a light wrapper or cigar.
+clave	keep	Established English musical term for a rhythm or percussion instrument.
+comer	keep	English noun for an arrival or promising newcomer.
+continua	keep	English plural of continuum.
+culpa	keep	Established legal borrowing, also used in mea culpa.
+dado	keep	English architectural and woodworking term.
+dados	keep	English plural of dado.
+dato	exclude	Spanish fact or datum dominates an uncommon honorific borrowing.
+datum	keep	English singular of data and a reference point in surveying.
+deutschland	keep	Proper place name for Germany in the English source dictionary.
+dolor	keep	English literary noun for sorrow, also spelled dolour.
+dort	keep	Proper place name for Dordrecht in the English source dictionary.
+durante	keep	Proper surname, including Jimmy Durante.
+duro	exclude	Spanish hard dominates a historical coin name.
+eben	keep	Proper personal name.
+echt	keep	Established English adjective for genuine or authentic.
+erst	exclude	German first or only dominates an archaic English adverb.
+especial	keep	English adjective meaning particular or special.
+essen	keep	Proper place name.
+este	keep	Proper name, including the House of Este.
+fila	keep	English plural of the anatomical term filum.
+fino	keep	Established English sherry term.
+frauen	exclude	German women dominates the uncommon plural of the borrowed title Frau.
+frei	keep	Proper surname in the English source dictionary.
+fundament	keep	English noun for a foundation or underlying basis.
+gab	keep	English noun and verb concerning chatter.
+gar	keep	English name for a fish.
+geld	keep	English verb for castrating an animal.
+gib	keep	English mechanical term for a retaining wedge or strip.
+graf	keep	Proper surname and a borrowed title of nobility.
+gratis	keep	Established English adverb and adjective meaning free of charge.
+graz	keep	Proper place name.
+guerra	keep	Proper surname in the English source dictionary.
+haar	keep	English regional term for a cold sea fog.
+haber	keep	Proper surname, including the chemist Fritz Haber.
+hin	keep	English name for an ancient liquid measure.
+hinter	exclude	German behind dominates a rarely used English agent noun.
+hombre	keep	Established English colloquial loanword for a man.
+hora	keep	English name for a circle dance.
+kino	keep	English botanical term for a tannin-rich plant gum.
+largo	keep	Established English musical term and proper name.
+lassen	keep	Proper name, including Lassen Peak.
+leer	keep	English noun and verb for a suggestive or unpleasant look.
+lehr	keep	English name for a glass-annealing kiln.
+ley	keep	English agricultural term and a word used in ley lines.
+lief	keep	English adjective and adverb retained in expressions such as as lief.
+llama	keep	English name for the animal.
+maduro	keep	Established English cigar term and proper surname.
+menschen	exclude	German people dominates a rare alternate English plural of mensch.
+mercado	keep	Proper surname in the English source dictionary.
+mut	exclude	German courage dominates an uncommon English variant of mutt.
+oder	keep	Proper river name.
+origen	keep	Proper name of the early Christian scholar.
+ort	exclude	German place dominates an archaic English noun for a scrap.
+paar	keep	Proper surname, including Jack Paar.
+pared	keep	English past tense and participle of pare.
+pena	keep	Proper surname in the English source dictionary.
+plano	keep	Proper place name.
+plata	keep	Proper geographical name, including La Plata.
+poco	keep	Established English musical instruction meaning a little.
+primero	keep	English name for a historical card game.
+pronto	keep	Established English adverb meaning promptly.
+puls	keep	English historical term for Roman porridge.
+rede	keep	English noun for counsel, retained in named religious texts.
+resolver	keep	English noun for a resolving device, program or person.
+responder	keep	English noun for someone or something that responds.
+segundo	keep	Proper personal name in the English source dictionary.
+sind	keep	Proper geographical name, a historical spelling of Sindh.
+spiel	keep	Established English noun and verb for a persuasive or lengthy speech.
+spieler	keep	English noun for someone delivering a spiel.
+tabla	keep	English name for a percussion instrument.
+tanto	keep	English name for a Japanese short sword and a musical borrowing.
+titular	keep	English adjective concerning a title or nominal position.
+tun	keep	English term for a large barrel or measure of volume.
+vara	keep	English name for a traditional unit of length.
+vier	exclude	German four dominates a rarely used English agent noun.
+wald	keep	Proper surname, including the statistician Abraham Wald.
+welt	keep	English noun for a raised mark or a shoe-seam strip.
+wert	exclude	German value dominates an archaic English inflection of be.
+wien	keep	Proper place name and surname in the English source dictionary.
+wort	keep	English brewing term for the liquid extracted from malt.
+zug	keep	Proper Swiss place name.

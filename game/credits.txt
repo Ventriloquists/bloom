@@ -21,6 +21,17 @@ English dictionary: SCOWL 2020.12.07, size 70.
 http://wordlist.aspell.net/
 The complete copyright notice is included in licenses/SCOWL-Copyright.txt.
 
+French review dictionary: Grammalecte 7.7, Olivier R. and contributors (MPL 2.0).
+https://grammalecte.net/
+German review dictionary: igerman98/frami, Bjoern Jacke and Franz Michael Baumann (GPL 2 or 3).
+https://www.j3e.de/ispell/igerman98/
+Spanish review dictionary: Santiago Bosio and contributors (GPL 3+, LGPL 3+ or MPL 1.1+).
+https://github.com/LibreOffice/dictionaries/tree/4f1df64b2e8e14751aa7c2205d170ca016071315/es
+Pinned LibreOffice source: 4f1df64b2e8e14751aa7c2205d170ca016071315.
+ASCII headwords flag candidates for review, not automatic exclusion of English loanwords.
+The German and Spanish lists use de_DE_frami and es_ES; all are build-time data, not runtime assets.
+Source notices and licenses are included in licenses/french-NOTICE.txt, german-*.txt and spanish-*.txt.
+
 Word frequencies: wordfreq 3.1.1, Robyn Speer and contributors.
 https://github.com/rspeer/wordfreq
 https://doi.org/10.5281/zenodo.7199437

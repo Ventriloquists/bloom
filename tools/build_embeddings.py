@@ -1,7 +1,8 @@
 """Embed the element vocabulary with Qwen3-Embedding-0.6B and export it for the LÖVE game.
 
-Usage: tools/.venv/bin/python -m tools.build_embeddings [--reuse]
-  --reuse   re-export from the existing words.txt/vectors.bin without loading the model
+Usage: tools/.venv/bin/python -m tools.build_embeddings [--reuse | --review-foreign]
+  --reuse           re-filter and re-export existing words/vectors without loading the model
+  --review-foreign  report French/German/Spanish-dominant candidates without changing data
 Outputs (in game/data/):
   words.txt       - one element name per line (index order)
   vectors.bin     - float32 little-endian, N x DIM, L2-normalised, rotated into a PCA basis
@@ -12,6 +13,8 @@ Outputs (in game/data/):
   meta.lua        - element count, vector dimension and basis
 """
 
+import argparse
+import csv
 import os
 import re
 import sys
@@ -26,6 +29,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_DIR = os.path.join(ROOT, "Qwen3-Embedding-0.6B")
 OUT_DIR = os.path.join(ROOT, "game", "data")
 DICTIONARY = os.path.join(ROOT, "tools", "english_words.txt")  # from tools/build_dictionary.py
+FOREIGN_DICTIONARIES = {
+    language: os.path.join(ROOT, "tools", name + "_words.txt")
+    for language, name in (("fr", "french"), ("de", "german"), ("es", "spanish"))
+}
+FOREIGN_REVIEWS = os.path.join(ROOT, "tools", "foreign_word_reviews.tsv")
 
 DIM = int(os.environ.get("DIM", "256"))  # Matryoshka truncation keeps quality, shrinks data
 HUB_K = 10
@@ -38,8 +46,76 @@ def load_dictionary(path=DICTIONARY):
         return set(f.read().split())
 
 
-def extract_words(tokenizer, frequency=zipf_frequency, dictionary=None):
+def load_reviews(path=FOREIGN_REVIEWS):
+    reviews = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        rows = csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t")
+        if rows.fieldnames != ["word", "decision", "reason"]:
+            raise ValueError(f"Invalid foreign-word review header: {path}")
+        for row in rows:
+            word = row["word"]
+            if (None in row or not re.fullmatch(r"[a-z]{3,}", word or "")
+                    or row["decision"] not in {"keep", "exclude"}
+                    or not (row["reason"] or "").strip() or word in reviews):
+                raise ValueError(f"Invalid or duplicate foreign-word review: {row}")
+            reviews[word] = row["decision"]
+    return reviews
+
+
+def english_candidates(words, frequency=zipf_frequency, dictionary=None):
     dictionary = load_dictionary() if dictionary is None else dictionary
+    return [
+        word for word in words
+        if re.fullmatch(r"[A-Za-z]{3,}", word)
+        and word.lower() in dictionary and frequency(word.lower(), "en") > 0
+    ]
+
+
+def foreign_candidates(words, frequency=zipf_frequency, foreign_dictionaries=None):
+    if foreign_dictionaries is None:
+        foreign_dictionaries = {
+            language: load_dictionary(path) for language, path in FOREIGN_DICTIONARIES.items()
+        }
+    flagged = {}
+    for word in sorted({word.lower() for word in words}):
+        english = frequency(word, "en")
+        if english >= 3:
+            continue
+        matches = {}
+        for language, dictionary in foreign_dictionaries.items():
+            if word not in dictionary:
+                continue
+            foreign = frequency(word, language)
+            # Zipf values have two decimals; avoid subtraction rounding at the boundary.
+            if foreign >= 3 and round(foreign - english, 2) >= 1.5:
+                matches[language] = foreign
+        if matches:
+            flagged[word] = {"en": english, **matches}
+    return flagged
+
+
+def filter_words(words, frequency=zipf_frequency, dictionary=None, foreign_dictionaries=None, reviews=None):
+    words = english_candidates(words, frequency, dictionary)
+    reviews = load_reviews() if reviews is None else reviews
+    flagged = foreign_candidates(words, frequency, foreign_dictionaries)
+    pending = [
+        f"{word} ({', '.join(f'{language}={value:.2f}' for language, value in frequencies.items())})"
+        for word, frequencies in flagged.items() if word not in reviews
+    ]
+    if pending:
+        raise ValueError(
+            "Unreviewed foreign-word candidates: " + ", ".join(pending)
+            + "\nRun --review-foreign and add keep/exclude decisions with reasons to " + FOREIGN_REVIEWS
+        )
+    words = [word for word in words if reviews.get(word.lower()) != "exclude"]
+    names = {word.lower() for word in words}
+    missing = [seed for seed in STARTING_SEEDS if seed.lower() not in names]
+    if missing:
+        raise ValueError(f"Starting seeds missing from filtered model vocabulary: {missing}")
+    return words
+
+
+def tokenizer_words(tokenizer):
     words = set()
     for token, token_id in tokenizer.get_vocab().items():
         if token.startswith("##") or token_id in tokenizer.all_special_ids:
@@ -51,15 +127,15 @@ def extract_words(tokenizer, frequency=zipf_frequency, dictionary=None):
         word = decoded[1:]
         if not re.fullmatch(r"[A-Za-z]{3,}", word):
             continue
-        word = word.lower()
-        # wordfreq's English data contains foreign words and fragments; the dictionary rejects them.
-        if word in dictionary and frequency(word, "en") > 0:
-            words.add(word)
-    missing = [seed for seed in STARTING_SEEDS if seed.lower() not in words]
-    if missing:
-        raise ValueError(f"Starting seeds missing from filtered model vocabulary: {missing}")
+        words.add(word.lower())
     seeds = {seed.lower() for seed in STARTING_SEEDS}
-    return list(STARTING_SEEDS) + [word.capitalize() for word in sorted(words - seeds)]
+    return [seed for seed in STARTING_SEEDS if seed.lower() in words] + [
+        word.capitalize() for word in sorted(words - seeds)
+    ]
+
+
+def extract_words(tokenizer, frequency=zipf_frequency, dictionary=None, foreign_dictionaries=None, reviews=None):
+    return filter_words(tokenizer_words(tokenizer), frequency, dictionary, foreign_dictionaries, reviews)
 
 
 def last_token_pool(hidden, mask):
@@ -192,13 +268,33 @@ def load_existing():
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--reuse", action="store_true")
+    modes.add_argument("--review-foreign", action="store_true")
+    args = parser.parse_args(argv)
     if DIM < 8 or DIM > 1024 or DIM % 8:
         raise ValueError("DIM must be a multiple of 8 between 8 and 1024")
-    if "--reuse" in argv:
+    if args.reuse:
         words, vecs = load_existing()
+        retained = set(filter_words(words))
+        indices = [i for i, word in enumerate(words) if word in retained]
+        removed = [word for word in words if word not in retained]
+        if removed:
+            print(f"Excluded {len(removed)} words: {', '.join(removed)}", file=sys.stderr)
+        words, vecs = [words[i] for i in indices], vecs[indices]
     else:
         tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR, padding_side="left", local_files_only=True)
+        if args.review_foreign:
+            flagged = foreign_candidates(english_candidates(tokenizer_words(tokenizer)))
+            reviews = load_reviews()
+            print("word\ten_zipf\tlanguage\tforeign_zipf\tdecision")
+            for word, frequencies in flagged.items():
+                for language, foreign in frequencies.items():
+                    if language != "en":
+                        print(f"{word}\t{frequencies['en']:.2f}\t{language}\t{foreign:.2f}"
+                              f"\t{reviews.get(word, 'REVIEW')}")
+            return
         words = extract_words(tokenizer)
         vecs = embed(words, tokenizer)
     print(f"{len(words)} words, dim {vecs.shape[1]}", file=sys.stderr)

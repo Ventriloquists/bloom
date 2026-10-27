@@ -2,7 +2,7 @@
 
 An Infinite-Craft-style crafting game built with [LÖVE](https://love2d.org), where combinations
 grow from locally precomputed **Qwen3-Embedding-0.6B** vectors. Playing needs no model download,
-Python installation, account, or inference server. There are 20,032 possible blooms.
+Python installation, account, or inference server. There are 19,999 possible blooms.
 
 ## Play
 
@@ -36,6 +36,13 @@ replace the active garden.
 - **Tooltips:** hover a bloom to see its rarity, its first recipe, its generation (crosses away
   from the starting seeds), how many recipes use it, and its closest kin.
 - Re-growing a known bloom flashes its vault chip and shows an "already bloomed" note.
+- **NEW:** words, including starting seeds, keep their label until used as an ingredient in
+  a completed combination (including a self-cross). Hovering, planting, cloning, and reloading
+  do not remove it.
+- **Golden tiles:** combine a word with **10 distinct other words** to give its tile a lightly
+  golden, shiny finish, both in the vault and in the garden. Repeating a
+  pair or combining a word with itself does not add another partner. This progress comes from
+  each garden's saved recipes, including existing saves; reduced motion keeps the shine static.
 
 ### Quests
 
@@ -110,11 +117,14 @@ or HARD, giving four independent gardens without changing any existing recipes o
    special/continuation tokens, punctuation, numbers and words shorter than 3 letters. Each
    word must then appear in the **English dictionary** `tools/english_words.txt` and in
    wordfreq's English frequency data. wordfreq alone lets through foreign words (Bereich,
-   Gracias) and code fragments (Confl, Escap); the dictionary removes them. Rare words are
-   kept: any positive frequency qualifies, with **no maximum word length or candidate-count
-   cap**. The five starting seeds must also pass these filters. Candidates are sorted for
+   Gracias) and code fragments (Confl, Escap); the dictionary removes them. French-, German-
+   and Spanish-dominant entries then pass the reviewed filter below: Feu, Menschen and Bueno
+   are excluded, but shared English words and established loanwords remain. Otherwise rare words
+   are kept: any positive frequency
+   qualifies, with **no maximum word length or candidate-count cap**. The five starting seeds
+   must also pass these filters. Candidates are sorted for
    reproducible IDs, embedded with Qwen3-Embedding (last-token pooling, Matryoshka-truncated
-   to 256 dims), and exported to `game/data/`. The current export contains 20,032 terms.
+   to 256 dims), and exported to `game/data/`. The current export contains 19,999 terms.
 2. With ANTI off, `A + B` → the element `w` that maximises
 
    ```
@@ -159,6 +169,38 @@ spellings). It keeps common words, inflections and proper nouns such as places, 
 months and nationalities. It excludes abbreviations, contractions, hacker jargon and acronyms
 (entries with consecutive capitals, such as MHz or CNN). The SCOWL license notice is in
 `tools/SCOWL-Copyright.txt`.
+
+### Reviewed foreign-word filtering
+
+English dictionaries can include obscure senses of otherwise foreign words: **feu** has a Scots
+land-tenure meaning, but its embedding closely matches French *fire*. A blanket French-word ban
+would also remove English words such as air, pain, chef and menu.
+
+The build checks `tools/french_words.txt`, `tools/german_words.txt` and `tools/spanish_words.txt`.
+It flags an English-eligible candidate only when it appears in one of these dictionaries,
+its English wordfreq Zipf frequency is **below 3.0**, its frequency in that same foreign language
+is **at least 3.0**, and that language exceeds English by **at least 1.5**. This is a review heuristic,
+not language detection. A word can be flagged by multiple languages; the report shows each match.
+`tools/foreign_word_reviews.tsv` records one global **keep/exclude decision and reason** per spelling.
+There are 163 reviewed spellings: 130 keeps (including Parfait, Loin, Llama, Leer, Welt and names)
+and 33 exclusions. German and Spanish added 95 new reviews and 11 exclusions to the original
+French review. Exclusions remain explicit even if frequencies change; keep decisions never
+bypass the English dictionary or tokenizer requirements. Any newly flagged, unreviewed candidate
+stops a build before embedding or exporting, rather than silently deleting or admitting it.
+
+Sources are pinned by revision and SHA-256 from LibreOffice:
+- [French: Grammalecte 7.7](https://github.com/LibreOffice/dictionaries/tree/4f1df64b2e8e14751aa7c2205d170ca016071315/fr_FR/dictionaries), MPL 2.0.
+- [German: igerman98/frami, de_DE](https://github.com/LibreOffice/dictionaries/tree/4f1df64b2e8e14751aa7c2205d170ca016071315/de), GPL 2 or 3.
+- [Spanish: es_ES](https://github.com/LibreOffice/dictionaries/tree/4f1df64b2e8e14751aa7c2205d170ca016071315/es), GPL 3+, LGPL 3+ or MPL 1.1+.
+
+`tools/build_dictionary.py` with `--french`, `--german` or `--spanish` extracts lowercase ASCII
+headwords. German source data is decoded as ISO-8859-1, French and Spanish as UTF-8. Accents are
+not stripped and Hunspell inflections are not expanded. Coverage is limited to these headwords
+and locales, not every foreign word, inflection or regional variant. Source notices and license
+terms are retained in `game/licenses/`. Derived headword lists retain their respective source
+licenses and are build-time inputs, not runtime assets. Dictionaries and reviews are checked in,
+so ordinary embedding builds and gameplay need no dictionary downloads.
+
 ### Fast exact search
 
 The exported vectors are rotated into their PCA basis. Rotation preserves dot products, so
@@ -183,16 +225,31 @@ All user-facing text lives in `game/strings/en.lua` (add a language by copying i
 uv venv --python 3.12 tools/.venv
 uv pip install --python tools/.venv/bin/python -r tools/requirements.txt
 tools/.venv/bin/python -m tools.build_dictionary   # optional: regenerate english_words.txt
+tools/.venv/bin/python -m tools.build_dictionary --french   # optional: regenerate French data/notice
+tools/.venv/bin/python -m tools.build_dictionary --german   # optional: regenerate German data/notices
+tools/.venv/bin/python -m tools.build_dictionary --spanish  # optional: regenerate Spanish data/notices
+tools/.venv/bin/python -m tools.build_embeddings --review-foreign   # read-only review report
 tools/.venv/bin/python -m tools.build_embeddings
-tools/.venv/bin/python -m tools.build_embeddings --reuse   # re-export only, no model needed
+tools/.venv/bin/python -m tools.build_embeddings --reuse   # re-filter/re-export, no model needed
 ```
 
-`--reuse` re-runs the export (PCA rotation, hub/style/frequency/family files) from the existing
-`words.txt` + `vectors.bin`. It is idempotent.
+`--review-foreign` scans the local tokenizer and prints candidate frequencies, flagging languages and decisions
+(`REVIEW` means a decision is missing), without loading model weights or writing game data. Review
+each new flag and add a lowercase word, `keep` or `exclude`, and a reason to the tab-separated
+review file before building.
+
+`--reuse` applies the same English and reviewed foreign-word filters to the existing `words.txt`,
+selects the matching rows of `vectors.bin`, and rebuilds all aligned exports (PCA rotation,
+hub/style/frequency/family files and metadata). Repeating it preserves vocabulary and scoring
+up to float32 rounding. It can remove words without model inference, but cannot restore a
+previously removed word or add new tokenizer candidates; use a full build for those changes.
 
 The model is loaded locally; gameplay needs no Python server or network access. Rebuilds can
 change the available terms. Saves use names, retaining matching discoveries and recipes;
-terms no longer in the vocabulary (and recipes involving them) are omitted on load.
+terms no longer in the vocabulary (and recipes involving them) are omitted on load. This includes
+cached Fire + Fire = Feu recipes, which can then be discovered again under the new vocabulary.
+Excluded quest targets and loose blooms are also dropped. This applies to all four gardens;
+unaffected discoveries and cached recipes remain.
 
 ## Test
 
@@ -208,6 +265,8 @@ The game tests cover:
 - pruned search versus brute force for combinations and close kin
 - variant and inflection handling
 - rarity strings, milestones, tooltip stats, Enter-to-plant and the icon atlas
+- NEW labels through planting, hover, combinations and reload; distinct-partner counts,
+  the 9/10 golden-tile boundary, self-crosses, repeats, resets and separate gardens
 - quests: target reachability by replaying its chain, warmth, par/cross counting, completion,
   save/load, skip/next, reset and the no-quest state
 - hard mode: the sliding window, reviving wilted blooms, vault order, refusing wilted
@@ -215,9 +274,11 @@ The game tests cover:
   window-aware quests, and separate saves with mode switching
 - 50 ms budgets for scoring and kin lookup, 250 ms for choosing a quest
 
-Python tests cover the filtering pipeline, dictionary generation and the PCA rotation (dot
-products preserved, idempotent), and verify the export against the local tokenizer and the
-English dictionary.
+Python tests cover the filtering pipeline, exact foreign-frequency thresholds, reviewed keeps
+and exclusions, unknown-review failures, dictionary source checksums, reuse row alignment and
+the PCA rotation (dot products preserved, idempotent). They verify all aligned exports against
+the local tokenizer and dictionaries. Game tests cover Fire self-crosses and migration of
+excluded words, recipes and quests in all four gardens.
 
 Fonts: Archivo Black and Space Mono (SIL Open Font License, see `game/assets/fonts/`).
 

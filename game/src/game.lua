@@ -230,6 +230,34 @@ local function isMilestone(n)
   return false
 end
 
+-- Each cached recipe represents one distinct, unordered pair, including self-crosses.
+local function usesOf(id)
+  local c = G.usesCache
+  if c.version ~= G.recipeVersion then
+    c = { version = G.recipeVersion, counts = {} }
+    for key in pairs(G.garden.recipes) do
+      local a, b = key:match("^(%d+):(%d+)$")
+      a, b = tonumber(a), tonumber(b)
+      c.counts[a] = (c.counts[a] or 0) + 1
+      if b ~= a then c.counts[b] = (c.counts[b] or 0) + 1 end
+    end
+    G.usesCache = c
+  end
+  return c.counts[id] or 0
+end
+
+local function partnersOf(id)
+  return usesOf(id) - (G.garden.recipes[G.brain.key(id, id)] and 1 or 0)
+end
+
+local function isNew(id)
+  return G.garden.known[id] and usesOf(id) == 0 or false
+end
+
+local function isGolden(id)
+  return partnersOf(id) >= 10
+end
+
 local function discover(id, a, b)
   if G.garden.known[id] then return false end
   G.garden.known[id] = true
@@ -239,7 +267,6 @@ local function discover(id, a, b)
     if G.garden.recipes[G.brain.key(id, other)] then G.untried = G.untried - 1 end
   end
   G.garden.firstFrom[id] = { a, b }
-  G.newSet[id] = true
   G.layoutDirty = true
   if isMilestone(#G.garden.discovered) then
     G.pendingMilestone = #G.garden.discovered
@@ -608,7 +635,7 @@ local function doReset()
   G.garden = fresh
   syncRecent()
   refreshProgress()
-  G.items, G.merges, G.banners, G.newSet = {}, {}, {}, {}
+  G.items, G.merges, G.banners = {}, {}, {}
   G.genCache, G.usesCache, G.flash, G.pendingMilestone = {}, {}, {}, nil
   G.questChain, G.questBest, G.questBlocked = nil, nil, nil
   G.recipeVersion = G.recipeVersion + 1
@@ -663,7 +690,7 @@ function Game.init(brain, hard, anti)
   assert(not err, t("save_load_failed", { detail = tostring(err) }))
   G = {
     brain = brain, settings = settings, time = 0, items = {}, merges = {}, banners = {},
-    widthCache = {}, iconCache = {}, truncCache = {}, newSet = {}, kinCache = {},
+    widthCache = {}, iconCache = {}, truncCache = {}, kinCache = {},
     genCache = {}, usesCache = {}, recipeVersion = 0, windowVersion = 0,
     rings = {}, floaters = {}, flash = {}, shake = 0,
     search = "", scroll = 0, scrollTarget = 0, layoutDirty = true, cells = {}, contentH = 0,
@@ -878,7 +905,6 @@ function Game.plantTopMatch()
   end
   local x, y = freeSpot(c.id)
   local item = newItem(c.id, x, y, true)
-  G.newSet[c.id] = nil
   G.search, G.layoutDirty, G.scrollTarget = "", true, 0
   Sound.play("drop")
   markDirty()
@@ -1037,7 +1063,6 @@ function Game.update(dt)
       local c = cellAt(mx, my)
       if c then
         key = c.id
-        if G.newSet[c.id] then G.newSet[c.id] = nil end
       end
     end
   end
@@ -1099,7 +1124,6 @@ function Game.mousepressed(mx, my, button)
         local cx = sg.innerX + c.x + c.w / 2
         local cy = sg.gridY + c.y - G.scroll + CHIP_H / 2
         local item = newItem(c.id, cx, cy, false)
-        G.newSet[c.id] = nil
         G.drag = { item = item, ox = mx - cx, oy = my - cy, sx = mx, sy = my, fromVault = true }
         Sound.play("pick")
       end
@@ -1237,9 +1261,23 @@ local function drawChip(id, cx, cy, opts)
   local s = opts.scale or 1
   if s ~= 1 then lg.scale(s, s) end
   local lift = opts.lift or 0
-  theme.card(-w / 2 - lift, -h / 2 - lift, w, h, opts.fill or theme.white,
+  local golden = isGolden(id)
+  local fill = opts.fill or (golden and theme.gold or (opts.hovered and theme.cream or theme.white))
+  local x0, y0 = -w / 2 - lift, -h / 2 - lift
+  theme.card(x0, y0, w, h, fill,
     { shadow = 4 + lift * 2, radius = h / 2, border = 2.5 })
-  local x0 = -w / 2 - lift
+  if golden and not opts.fill then
+    local shine = 0.4 + 0.08 * math.sin(animationTime() * 1.6 + id)
+    theme.color(theme.white, shine)
+    lg.rectangle("fill", x0 + 12, y0 + 4, w - 24, 10, 5, 5)
+    theme.color(theme.yellow, 0.25)
+    lg.rectangle("fill", x0 + 14, y0 + h - 7, w - 28, 3, 1.5, 1.5)
+    theme.color(theme.white, shine + 0.2)
+    lg.setLineWidth(1.5)
+    local gx, gy = x0 + w - 17, y0 + 8
+    lg.line(gx - 3, gy, gx + 3, gy)
+    lg.line(gx, gy - 3, gx, gy + 3)
+  end
   drawIcon(id, x0 + PAD - 3, -ICON_SIZE / 2 - lift)
   local tier = tierOf(id)
   local gem = tier > 1 and GEM_W or 0
@@ -1256,14 +1294,17 @@ local function drawChip(id, cx, cy, opts)
     theme.color(theme.paper, 0.62)
     lg.rectangle("fill", -w / 2 - lift, -h / 2 - lift, w, h, h / 2, h / 2)
   end
-  local sticker = opts.wilting and t("sticker_wilting") or (opts.isNew and t("sticker_new"))
+  local new = isNew(id)
+  local sticker = opts.wilting and t(new and "sticker_new_wilting" or "sticker_wilting")
+    or (new and t("sticker_new"))
   if sticker then
     lg.push()
-    lg.translate(w / 2 - 18 - lift, -h / 2 - lift)
-    lg.rotate(0.12)
     local sw = theme.fonts.sticker:getWidth(sticker) + 12
+    local stickerScale = math.min(1, w / sw)
+    lg.translate(w / 2 - math.max(18, sw * stickerScale / 2) - lift, -h / 2 - lift)
+    lg.rotate(0.12)
+    lg.scale(stickerScale, stickerScale)
     local fill = opts.wilting and theme.orange or theme.pink
-    if opts.wilting then lg.translate(math.min(0, 18 - sw / 2), 0) end
     theme.card(-sw / 2, -10, sw, 20, fill, { shadow = 2, radius = 6, border = 2 })
     theme.color(theme.white)
     lg.setFont(theme.fonts.sticker)
@@ -1477,7 +1518,7 @@ local function drawItems()
       if isTarget then s = s * (1.04 + 0.03 * math.sin(animationTime() * 16)) end
       drawChip(it.id, it.x, it.y, {
         w = it.w, scale = s, rot = it.rot,
-        fill = isTarget and theme.yellow or theme.white,
+        fill = isTarget and theme.yellow or nil,
         lift = isTarget and 2 or 0,
         dim = not usable(it.id), wilting = wiltsNext(it.id),
       })
@@ -1487,7 +1528,7 @@ local function drawItems()
     local hot = G.dropTarget and not G.dropBlocked
     drawChip(dragItem.id, dragItem.x, dragItem.y, {
       w = dragItem.w, rot = dragItem.rot, lift = 3, scale = 1.06,
-      fill = hot and theme.pink or theme.white,
+      fill = hot and theme.pink or nil,
       textColor = hot and theme.white or theme.ink,
       dim = not usable(dragItem.id), wilting = wiltsNext(dragItem.id),
     })
@@ -1580,8 +1621,8 @@ local function drawSidebar()
       local blink = flash < 0.9 and (G.settings.reducedMotion or (flash * 6) % 2 < 1.2)
       drawChip(c.id, sg.innerX + c.x + c.w / 2, y + CHIP_H / 2, {
         w = c.w, lift = (hovered or blink) and 2 or 0,
-        fill = blink and theme.yellow or (hovered and theme.cream or theme.white),
-        isNew = G.newSet[c.id], dim = not usable(c.id), wilting = wiltsNext(c.id),
+        fill = blink and theme.yellow or nil, hovered = hovered,
+        dim = not usable(c.id), wilting = wiltsNext(c.id),
       })
     end
   end
@@ -1812,26 +1853,11 @@ local function generation(id)
   return g
 end
 
--- How many known recipes use `id` as an ingredient (cached until the recipe book changes).
-local function usesOf(id)
-  local c = G.usesCache
-  if c.version ~= G.recipeVersion then
-    c = { version = G.recipeVersion, counts = {} }
-    for key in pairs(G.garden.recipes) do
-      local a, b = key:match("^(%d+):(%d+)$")
-      a, b = tonumber(a), tonumber(b)
-      c.counts[a] = (c.counts[a] or 0) + 1
-      if b ~= a then c.counts[b] = (c.counts[b] or 0) + 1 end
-    end
-    G.usesCache = c
-  end
-  return c.counts[id] or 0
-end
-
 Game.milestoneRange = function(n) return milestoneRange(n) end
 
 function Game.stats(id)
-  return { generation = generation(id), uses = usesOf(id), tier = tierOf(id) }
+  return { generation = generation(id), uses = usesOf(id), tier = tierOf(id),
+    partners = partnersOf(id), isNew = isNew(id), golden = isGolden(id) }
 end
 
 local function drawTooltip(W, H)
