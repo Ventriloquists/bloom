@@ -1,0 +1,14 @@
+{
+  "name": "Bloomcraft",
+  "short_name": "Bloomcraft",
+  "description": "Grow a universe from five seeds. A botanical discovery game.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff5e0",
+  "theme_color": "#fff5e0",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

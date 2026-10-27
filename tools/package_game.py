@@ -18,6 +18,7 @@ REQUIRED = {
 }
 # Davidobot/love.js c4f04e18 compatibility runtime (LOVE 11.5).
 LOVEJS_WASM_SHA256 = "8e955d3ca1db20c2c3509313c0093cf81826fc391f509194f85562ac57c601fa"
+WEB_PAGE_FILES = ("index.html", "favicon.svg", "apple-touch-icon.png", "site.webmanifest")
 
 
 def archive_files(destination, files):
@@ -91,7 +92,8 @@ def build_web(love_file, destination):
         "node", str(compiler), "-c", "-m", str(512 * 1024 * 1024),
         "-t", "Bloomcraft", str(love_file), str(output),
     ], check=True)
-    shutil.copy2(ROOT / "tools/web/index.html", output / "index.html")
+    for name in WEB_PAGE_FILES:
+        shutil.copy2(ROOT / "tools/web" / name, output / name)
     shutil.copy2(ROOT / "game/credits.txt", output / "credits.txt")
     shutil.copy2(ROOT / "node_modules/love.js/LICENSE", output / "lovejs-license.txt")
     runtime_path = output / "love.js"
@@ -110,7 +112,7 @@ def build_web(love_file, destination):
         'else{Module.removeRunDependency("IDBFS_sync")}')
     runtime_path.write_text(runtime)
     files = {name: output / name for name in (
-        "index.html", "game.js", "game.data", "love.js", "love.wasm", "credits.txt", "lovejs-license.txt",
+        *WEB_PAGE_FILES, "game.js", "game.data", "love.js", "love.wasm", "credits.txt", "lovejs-license.txt",
     )}
     notices = {f"licenses/{path.name}": path for path in (ROOT / "game/licenses").glob("*.txt")}
     notices["licenses/SCOWL-Copyright.txt"] = ROOT / "tools/SCOWL-Copyright.txt"
