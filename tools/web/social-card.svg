@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Bloomcraft - Grow something unexpected</title>
+  <desc id="description">A bright pink flower beside Seed + Water = Plant tiles on a cream, dotted background. A universe from five seeds. Play in your browser.</desc>
+  <style>
+    @font-face { font-family: Archivo; src: url("../../game/assets/fonts/ArchivoBlack-Regular.ttf"); }
+    @font-face { font-family: Space; src: url("../../game/assets/fonts/SpaceMono-Bold.ttf"); font-weight: 700; }
+    text { fill: #1a1424; }
+    .display { font-family: Archivo, sans-serif; }
+    .mono { font-family: Space, monospace; font-weight: 700; }
+  </style>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.4" fill="#1a1424" opacity=".12"/>
+    </pattern>
+    <g id="spark" fill="none" stroke="#1a1424" stroke-width="4" stroke-linecap="round">
+      <path d="M-12 0H12M0-12V12"/>
+    </g>
+    <ellipse id="petal" cy="-64" rx="38" ry="67"/>
+  </defs>
+  <path fill="#fff5e0" d="M0 0H1200V630H0Z"/>
+  <path fill="url(#dots)" d="M0 0H1200V630H0Z"/>
+  <rect x="22" y="22" width="1156" height="586" rx="22" fill="none" stroke="#1a1424" stroke-width="3"/>
+
+  <rect x="62" y="59" width="238" height="34" rx="17" fill="#1a1424"/>
+  <text x="181" y="82" class="mono" font-size="15" text-anchor="middle" style="fill:#fff5e0">A DISCOVERY GAME</text>
+  <text x="1138" y="82" class="mono" font-size="16" text-anchor="end" letter-spacing="2">VENTRILOQUISTS</text>
+
+  <text x="67" y="203" class="display" font-size="88" letter-spacing="-4">BLOOMCRAFT</text>
+  <text x="62" y="197" class="display" font-size="88" letter-spacing="-4" style="fill:#ff3d80">BLOOMCRAFT</text>
+  <text x="62" y="280" class="display" font-size="46" letter-spacing="-1">
+    <tspan x="62">Grow something</tspan>
+    <tspan x="62" dy="57">unexpected.</tspan>
+  </text>
+  <path d="M63 354Q240 348 392 355" fill="none" stroke="#ff3d80" stroke-width="6" stroke-linecap="round"/>
+  <text x="62" y="396" class="mono" font-size="20">A universe from five seeds.</text>
+
+  <g transform="translate(62 432)">
+    <rect x="5" y="6" width="145" height="65" rx="12" fill="#1a1424"/>
+    <rect width="145" height="65" rx="12" fill="#ffca3d" stroke="#1a1424" stroke-width="3"/>
+    <path d="M31 43V25M31 34C14 35 13 19 16 17C29 17 34 23 31 34M31 29C31 15 44 13 48 16C48 27 42 31 31 29" fill="#2ec58f" stroke="#1a1424" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="59" y="41" class="mono" font-size="22">Seed</text>
+    <text x="168" y="43" class="display" font-size="30">+</text>
+    <rect x="208" y="6" width="158" height="65" rx="12" fill="#1a1424"/>
+    <rect x="203" width="158" height="65" rx="12" fill="#6bbfff" stroke="#1a1424" stroke-width="3"/>
+    <path d="M233 16C230 24 220 32 221 39C222 53 244 53 245 39C246 32 236 23 233 16Z" fill="#fffdf2" stroke="#1a1424" stroke-width="2.5" transform="translate(0 -3)"/>
+    <text x="256" y="41" class="mono" font-size="22">Water</text>
+    <text x="384" y="43" class="display" font-size="30">=</text>
+    <rect x="424" y="6" width="158" height="65" rx="12" fill="#1a1424"/>
+    <rect x="419" width="158" height="65" rx="12" fill="#2ec58f" stroke="#1a1424" stroke-width="3"/>
+    <path d="M449 48V23M449 39C432 39 431 29 433 26C443 24 450 31 449 39M449 29C449 17 461 13 466 16C467 27 458 31 449 29" fill="#fffdf2" stroke="#1a1424" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="473" y="41" class="mono" font-size="22">Plant</text>
+  </g>
+
+  <circle cx="966" cy="307" r="155" fill="#eadcf7"/>
+  <circle cx="966" cy="307" r="179" fill="none" stroke="#1a1424" stroke-width="2" stroke-dasharray="3 11"/>
+  <path d="M965 310C938 379 991 405 962 483" fill="none" stroke="#1a1424" stroke-width="13" stroke-linecap="round"/>
+  <path d="M965 310C938 379 991 405 962 483" fill="none" stroke="#2ec58f" stroke-width="6" stroke-linecap="round"/>
+  <path d="M971 435C898 449 875 404 879 383C929 379 967 399 971 435Z" fill="#2ec58f" stroke="#1a1424" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M967 402C967 356 1023 345 1052 360C1043 402 1004 417 967 402Z" fill="#2ec58f" stroke="#1a1424" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M902 400L968 433M969 401L1029 373" fill="none" stroke="#1a1424" stroke-width="3" stroke-linecap="round"/>
+
+  <g transform="translate(967 260) rotate(12)" stroke="#1a1424" stroke-width="4">
+    <g fill="#ff3d80">
+      <use href="#petal"/>
+      <use href="#petal" transform="rotate(45)"/>
+      <use href="#petal" transform="rotate(90)"/>
+      <use href="#petal" transform="rotate(135)"/>
+      <use href="#petal" transform="rotate(180)"/>
+      <use href="#petal" transform="rotate(225)"/>
+      <use href="#petal" transform="rotate(270)"/>
+      <use href="#petal" transform="rotate(315)"/>
+    </g>
+    <circle r="44" fill="#ffca3d"/>
+    <ellipse cx="-14" cy="-14" rx="11" ry="8" fill="#fffdf2" stroke="none" transform="rotate(-30)"/>
+  </g>
+  <use href="#spark" x="795" y="253" transform="rotate(15 795 253)"/>
+  <use href="#spark" x="1110" y="400" transform="rotate(15 1110 400)"/>
+  <circle cx="816" cy="395" r="9" fill="#ffca3d" stroke="#1a1424" stroke-width="3"/>
+  <circle cx="1130" cy="182" r="7" fill="#2ec58f" stroke="#1a1424" stroke-width="3"/>
+  <g transform="translate(853 465) rotate(-5)">
+    <rect x="5" y="5" width="265" height="42" rx="8" fill="#1a1424"/>
+    <rect width="265" height="42" rx="8" fill="#ffca3d" stroke="#1a1424" stroke-width="3"/>
+    <text x="132.5" y="27" class="mono" font-size="16" text-anchor="middle">WHAT WILL YOU GROW?</text>
+  </g>
+
+  <path d="M22 540H1178V586Q1178 608 1156 608H44Q22 608 22 586Z" fill="#1a1424"/>
+  <circle cx="69" cy="574" r="6" fill="#2ec58f"/>
+  <text x="89" y="581" class="mono" font-size="17" style="fill:#fff5e0">PLAY IN YOUR BROWSER</text>
+  <text x="1138" y="581" class="mono" font-size="17" text-anchor="end" style="fill:#fff5e0">ventriloquists.ai/bloom/</text>
+</svg>

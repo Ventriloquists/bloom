@@ -338,6 +338,19 @@ retry on storage failure. Clearing site data/private browsing can erase progress
 tab kill may lose the last unsynced changes. The pinned runtime has a small, checked build-time
 adaptation exposing its filesystem sync function; upstream only syncs on `beforeunload`.
 
+The canonical public URL is **https://ventriloquists.ai/bloom/**. The static
+[page metadata](tools/web/index.html) includes Open Graph, a Twitter large-image card,
+and VideoGame structured data; [the sitemap](tools/web/sitemap.xml) uses the same URL.
+[The social card](tools/web/social-card.png) is a 1200 x 630 PNG, bundled in both the
+web directory and ZIP so previews work without JavaScript or the game runtime.
+Its editable [SVG source](tools/web/social-card.svg) uses the game's bundled Archivo Black
+and Space Mono fonts. To update it, serve the repository root over HTTP, open
+`/tools/web/social-card.svg` in a browser, wait for `document.fonts.ready`, and capture the
+SVG at 1200 x 630 with device scale 1 to replace the PNG. Only the PNG is shipped.
+If the public URL changes, update the canonical, social, structured-data, and sitemap URLs
+together. Submit the sitemap to search engines or reference it from the host's root
+`robots.txt`; a `robots.txt` under `/bloom/` would not control crawling.
+
 The browser compiler has an upstream `uuid` advisory reported by `npm audit` (build-time
 dependency, not shipped as a browser Node module). Its UUID v4 call does not use the affected
 v3/v5/v6 buffer APIs, but upgrading the runtime/toolchain remains a pre-release maintenance

@@ -18,7 +18,10 @@ REQUIRED = {
 }
 # Davidobot/love.js c4f04e18 compatibility runtime (LOVE 11.5).
 LOVEJS_WASM_SHA256 = "8e955d3ca1db20c2c3509313c0093cf81826fc391f509194f85562ac57c601fa"
-WEB_PAGE_FILES = ("index.html", "favicon.svg", "apple-touch-icon.png", "site.webmanifest")
+WEB_PAGE_FILES = (
+    "index.html", "favicon.svg", "apple-touch-icon.png", "site.webmanifest",
+    "social-card.png", "sitemap.xml",
+)
 
 
 def archive_files(destination, files):
