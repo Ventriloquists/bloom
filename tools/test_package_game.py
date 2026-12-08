@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 import xml.etree.ElementTree as ET
 import zipfile
 
-from tools.package_game import archive_files, build_love, REQUIRED, ROOT, WEB_PAGE_FILES
+from tools.package_game import archive_files, build_love, build_windows, REQUIRED, ROOT, WEB_PAGE_FILES
 
 
 class PageMetadata(HTMLParser):
@@ -56,6 +56,20 @@ class PageMetadata(HTMLParser):
 
 
 class PackagingTests(unittest.TestCase):
+    def test_windows_bundle_fuses_game_and_keeps_runtime_libraries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            for name in ("love.exe", "lovec.exe", "love.dll", "SDL2.dll", "lua51.dll",
+                         "OpenAL32.dll", "license.txt", "game.love"):
+                (runtime / name).write_bytes(name.encode())
+            output = runtime / "game.zip"
+            build_windows(runtime, runtime / "game.love", output)
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(archive.read("Bloomcraft.exe"), b"love.exegame.love")
+                self.assertEqual(set(archive.namelist()), {
+                    "Bloomcraft.exe", "love.dll", "SDL2.dll", "lua51.dll", "OpenAL32.dll", "license.txt",
+                })
+
     def test_complete_clean_reproducible_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             first, second = Path(directory) / "first.love", Path(directory) / "second.love"

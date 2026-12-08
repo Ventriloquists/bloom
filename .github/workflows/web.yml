@@ -14,6 +14,89 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  desktop:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            bundle: Bloomcraft-Windows-x86_64.exe
+            packer: wrappe.exe
+            sha256: c65c6e412fab264cafce9bea777e618119d7a5c0b5fa0ad08d19cb03ca3c90cb
+          - os: macos-15
+            bundle: Bloomcraft-macOS-arm64
+            packer: wrappe-macos
+            sha256: 4dabede4f78d7c64ead84cfec1826ba747d6337482e0b20f35f5e8d094493d1a
+          - os: ubuntu-24.04
+            bundle: Bloomcraft-Linux-amd64
+            packer: wrappe-linux
+            sha256: 2a9e29cc1cfa33e7c3f73f510fae5285880697a1d2fc8f619782abd4f6363e86
+          - os: ubuntu-24.04-arm
+            bundle: Bloomcraft-Linux-arm64
+            packer: wrappe-linux-arm64
+            sha256: 132fb870bce53adca09377432fdb4ce70128a84e1bd5fb8ef1cb1efec185677d
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Fetch verified wrappe binary
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo '${{ matrix.packer }}' 'https://github.com/Systemcluster/wrappe/releases/download/v1.0.7/${{ matrix.packer }}'
+          if [[ "$RUNNER_OS" == macOS ]]; then check=(shasum -a 256); else check=(sha256sum); fi
+          echo '${{ matrix.sha256 }}  ${{ matrix.packer }}' | "${check[@]}" -c -
+          chmod +x '${{ matrix.packer }}'
+
+      - name: Bundle Windows x86-64
+        if: runner.os == 'Windows'
+        run: |
+          $zip = "$env:RUNNER_TEMP\love.zip"
+          curl.exe -fsSL https://github.com/love2d/love/releases/download/11.5/love-11.5-win64.zip -o $zip
+          if ((Get-FileHash $zip).Hash -ne 'BA6E56BE2685E53C817749C4A5007F51137136FE5A3AB64920508BABC2E74369') { throw 'Invalid win64 runtime checksum' }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          python tools/package_game.py --win64 "$env:RUNNER_TEMP\love-11.5-win64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $payload = "$env:RUNNER_TEMP\Bloomcraft"
+          Expand-Archive dist\Bloomcraft-Windows-x86_64.zip $payload
+          & "$env:RUNNER_TEMP\wrappe.exe" --compression 19 --unpack-target temp --unpack-directory Bloomcraft-runtime --show-information none $payload "$payload\Bloomcraft.exe" "dist\${{ matrix.bundle }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $process = Start-Process "dist\${{ matrix.bundle }}" -ArgumentList '--version' -PassThru -Wait
+          if ($process.ExitCode) { throw "Wrapped executable returned $($process.ExitCode)" }
+
+      - name: Bundle and verify macOS ARM64
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo love.zip https://github.com/love2d/love/releases/download/11.5/love-11.5-macos.zip
+          echo '6795bb3a1656af6a2fdfe741e150787b481886d3a280327a261a3fdded586913  love.zip' | shasum -a 256 -c -
+          ditto -x -k love.zip .
+          python3 "$GITHUB_WORKSPACE/tools/package_game.py" --mac-app love.app
+          ditto -x -k "$GITHUB_WORKSPACE/dist/Bloomcraft-macOS.zip" .
+          lipo Bloomcraft.app/Contents/MacOS/love -verify_arch arm64
+          codesign --verify --deep --strict Bloomcraft.app
+          mkdir payload
+          mv Bloomcraft.app payload/
+          output="$GITHUB_WORKSPACE/dist/${{ matrix.bundle }}"
+          ./wrappe-macos --runner aarch64-apple-darwin --compression 19 --unpack-target temp --unpack-directory Bloomcraft-runtime --show-information none payload payload/Bloomcraft.app/Contents/MacOS/love "$output"
+          "$output" --version | grep -F '11.5'
+
+      - name: Bundle and verify Linux package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y love patchelf
+          WRAPPE="$RUNNER_TEMP/${{ matrix.packer }}" bash tools/package_linux.sh
+          dist/${{ matrix.bundle }} --version | grep -F '11.5'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-${{ matrix.bundle }}
+          path: dist/${{ matrix.bundle }}
+          if-no-files-found: error
+
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -49,3 +132,39 @@ jobs:
           branch: web
           directory: dist/web
           clean: "**/*"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-portable
+          path: |
+            dist/Bloomcraft.love
+            dist/Bloomcraft-web.zip
+          if-no-files-found: error
+
+  snapshot:
+    needs: [desktop, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snapshot-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish Snapshot pre-release
+        uses: Systemcluster/actions@release-github-v0
+        with:
+          name: Snapshot
+          tag: snapshot
+          prerelease: true
+          files: |
+            dist/Bloomcraft.love
+            dist/Bloomcraft-web.zip
+            dist/Bloomcraft-Windows-x86_64.exe
+            dist/Bloomcraft-macOS-arm64
+            dist/Bloomcraft-Linux-amd64
+            dist/Bloomcraft-Linux-arm64

@@ -80,6 +80,21 @@ def build_mac(runtime, love_file, destination, version):
         )
 
 
+def build_windows(runtime, love_file, destination):
+    with tempfile.TemporaryDirectory(prefix="bloomcraft-build-") as temporary:
+        executable = Path(temporary) / "Bloomcraft.exe"
+        with executable.open("wb") as target:
+            for source in (runtime / "love.exe", love_file):
+                with source.open("rb") as stream:
+                    shutil.copyfileobj(stream, target)
+        files = {path.name: path for path in runtime.glob("*.dll")}
+        for required in ("love.dll", "SDL2.dll", "lua51.dll"):
+            if required not in files:
+                raise RuntimeError(f"Missing Windows runtime library: {required}")
+        files.update({"Bloomcraft.exe": executable, "license.txt": runtime / "license.txt"})
+        archive_files(destination, files)
+
+
 def build_web(love_file, destination):
     compiler = ROOT / "node_modules/love.js/index.js"
     if not compiler.is_file():
@@ -133,6 +148,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--web", action="store_true", help="Also compile the experimental browser build")
     parser.add_argument("--mac-app", type=Path, help="Also bundle this local LOVE.app as an ad-hoc signed macOS app")
+    parser.add_argument("--win64", type=Path, help="Also bundle this extracted LOVE win64 runtime")
     args = parser.parse_args()
     version = json.loads((ROOT / "package.json").read_text())["version"]
     dist = ROOT / "dist"
@@ -140,6 +156,10 @@ def main():
     love_file = dist / "Bloomcraft.love"
     build_love(love_file)
     outputs = [love_file]
+    if args.win64:
+        output = dist / "Bloomcraft-Windows-x86_64.zip"
+        build_windows(args.win64, love_file, output)
+        outputs.append(output)
     if args.mac_app:
         output = dist / "Bloomcraft-macOS.zip"
         build_mac(args.mac_app.resolve(), love_file, output, version)

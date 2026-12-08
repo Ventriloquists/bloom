@@ -285,7 +285,7 @@ Fonts: Archivo Black and Space Mono (SIL Open Font License, see `game/assets/fon
 ## Release candidates
 
 The build script produces local files only. It never uploads or publishes a release.
-The GitHub Actions workflow below publishes the browser build separately.
+The GitHub Actions workflow below publishes the browser build and downloadable snapshots.
 
 ### Downloadable desktop build
 
@@ -295,16 +295,31 @@ python3 tools/package_game.py
 
 python3 tools/package_game.py --mac-app love.app
 # also produces dist/Bloomcraft-macOS.zip, including the local LOVE runtime
+
+python3 tools/package_game.py --win64 love-11.5-win64
+# also produces dist/Bloomcraft-Windows-x86_64.zip from the extracted official runtime
+
+bash tools/package_linux.sh
+# on Ubuntu 24.04 with love, patchelf and wrappe: builds the host's single-file executable
 ```
 
 The macOS bundle runs without a separate LOVE install. It is **ad-hoc signed for local
 testing**, not Developer ID signed or notarized: public distribution still needs an Apple
-signing/notarization pass. The original runtime bundle is never modified. Native Windows
-and Linux standalone bundles are not generated; use the portable `.love` with LOVE installed.
+signing/notarization pass. The original runtime bundle is never modified.
+
+Snapshot desktop downloads are single executables packed with
+[wrappe](https://github.com/Systemcluster/wrappe), not the intermediate ZIPs above.
+On Windows, run `Bloomcraft-Windows-x86_64.exe`. On macOS or Linux, give the downloaded
+file execute permission (for example `chmod +x Bloomcraft-Linux-arm64`) and run it.
+The first launch extracts the bundled engine and game into `Bloomcraft-runtime` in your
+temporary directory. Each build has its own cache, so running an older snapshot cannot
+overwrite a newer runtime. With all instances closed, you can delete this directory to
+reclaim space without removing saved gardens; the next launch extracts the runtime again.
+The Linux builds target Ubuntu 24.04 and require a compatible system glibc and graphics stack.
 
 The `.love` archive uses deterministic ordering/timestamps and contains only runtime source,
 data, fonts, tests, and notices, not model weights, tools, saves, or workstation metadata.
-Each output has a `.sha256` file. The macOS ZIP is not byte-reproducible because signing and
+Each Python packager output has a `.sha256` file. The macOS ZIP is not byte-reproducible because signing and
 bundle metadata are platform-dependent.
 
 ### Experimental browser build
@@ -357,7 +372,7 @@ v3/v5/v6 buffer APIs, but upgrading the runtime/toolchain remains a pre-release 
 item. Browser audio/performance and persistence need testing across the browsers you support;
 this is an experimental candidate, not a claim of full desktop parity.
 
-### Automated web publishing
+### Automated web publishing and Snapshot releases
 
 [Publish Web](.github/workflows/web.yml) runs on pushes to `main` and can also be started
 manually from the Actions tab with `main` selected. It uses
@@ -369,7 +384,16 @@ the browser version. Only the contents of `dist/web` are published to the root o
 branch, which is created if needed. Old generated files are removed on each publish, while
 branch history is retained. Publishing uses the built-in `GITHUB_TOKEN` with `contents: write`;
 no extra secret is required. Deployments are serialized, and pushes to `web` do not trigger
-another build. This publishes a branch only; static hosting must be configured separately.
+another build. Static hosting for the `web` branch must be configured separately.
+
+After publishing the branch, `release-github-v0` moves the `snapshot` tag to the built commit
+and publishes the rolling [Snapshot pre-release](https://github.com/Ventriloquists/bloom/releases/tag/snapshot)
+with `Bloomcraft.love`, `Bloomcraft-web.zip`, and executable bundles for Windows x86-64,
+macOS (ARM64 supported), and Ubuntu Linux (amd64 and arm64). The release waits for all
+four desktop builds. CI uses checksum-pinned [wrappe v1.0.7](https://github.com/Systemcluster/wrappe/releases/tag/v1.0.7)
+binaries for every target.
+Each successful run replaces the previous snapshot rather than
+creating a versioned release.
 
 ### Save safety and recovery
 
